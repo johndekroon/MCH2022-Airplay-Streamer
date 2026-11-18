@@ -504,10 +504,12 @@ void app_main(void) {
     // Wait for initial WiFi connection if credentials exist
     if (settings_has_wifi_credentials()) {
       if (!wifi_wait_connected(30000)) {
-        ESP_LOGI(TAG, "Connect to 'ESP32-AirPlay-Setup' -> http://192.168.4.1");
+        ESP_LOGI(TAG, "Connect to '%s' -> http://192.168.4.1",
+                 CONFIG_DEFAULT_AP_SSID);
       }
     } else {
-      ESP_LOGI(TAG, "Connect to 'ESP32-AirPlay-Setup' -> http://192.168.4.1");
+      ESP_LOGI(TAG, "Connect to '%s' -> http://192.168.4.1",
+               CONFIG_DEFAULT_AP_SSID);
     }
   } else {
     ESP_LOGI(TAG, "Ethernet connected — skipping WiFi");

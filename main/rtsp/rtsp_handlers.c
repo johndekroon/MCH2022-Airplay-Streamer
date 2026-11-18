@@ -31,6 +31,7 @@
 #include "ptp_clock.h"
 #include "plist.h"
 #include "rtsp_fairplay.h"
+#include "rtsp_remote.h"
 #include "rtsp_rsa.h"
 #include "settings.h"
 #include "socket_utils.h"
@@ -87,7 +88,8 @@ bool rtsp_codec_configure(int64_t type_id, audio_format_t *fmt,
 }
 
 // Event port task state
-#define EVENT_STACK_SIZE 3072
+// Room for decrypting the sender's replies to remote commands.
+#define EVENT_STACK_SIZE 4096
 
 // Default playout latency for realtime (type 96) streams when SETUP does not
 // carry a usable latencyMin: 11025 samples = 250 ms at 44.1 kHz.  This is the
@@ -242,9 +244,11 @@ static void event_port_task(void *pvParameters) {
       }
 
       if (event_client_socket >= 0) {
+        rtsp_remote_detach();
         close(event_client_socket);
       }
       event_client_socket = client;
+      rtsp_remote_attach(client);
       ESP_LOGI(TAG, "Event client connected");
       playback_events_emit(PLAYBACK_SOURCE_AIRPLAY, PLAYBACK_EVENT_CONNECTED,
                            NULL);
@@ -264,20 +268,21 @@ static void event_port_task(void *pvParameters) {
         if (event_task_should_stop) {
           break;
         }
-        if (ret > 0 && FD_ISSET(event_client_socket, &cfds)) {
-          char buf[16];
-          ssize_t n = recv(event_client_socket, buf, sizeof(buf), MSG_PEEK);
-          if (n <= 0) {
-            close(event_client_socket);
-            event_client_socket = -1;
-            break;
-          }
+        // The sender only writes here to answer our remote commands; read
+        // those, and notice the connection closing.
+        if (ret > 0 && FD_ISSET(event_client_socket, &cfds) &&
+            rtsp_remote_receive(event_client_socket) < 0) {
+          rtsp_remote_detach();
+          close(event_client_socket);
+          event_client_socket = -1;
+          break;
         }
       }
     }
   }
 
   if (event_client_socket >= 0) {
+    rtsp_remote_detach();
     close(event_client_socket);
     event_client_socket = -1;
   }
@@ -1209,6 +1214,14 @@ static void handle_setup(int socket, rtsp_conn_t *conn,
     if (conn->event_socket >= 0) {
       if (rtsp_start_event_port_task(conn->event_socket) == ESP_OK) {
         ESP_LOGI(TAG, "SETUP: Created event port %u", conn->event_port);
+        // Remote control goes to the sender over this port, addressed to
+        // the group it names here.
+        char group_uuid[64] = "";
+        if (is_bplist && body) {
+          bplist_find_string(body, body_len, "groupUUID", group_uuid,
+                             sizeof(group_uuid));
+        }
+        rtsp_remote_prepare(conn->hap_session, group_uuid);
       } else {
         close(conn->event_socket);
         conn->event_socket = -1;

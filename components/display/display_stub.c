@@ -4,4 +4,13 @@
 // Stub — display_init() provided as inline no-op in display.h
 // when CONFIG_DISPLAY_ENABLED is not set.
 // This file exists solely to give the component a non-INTERFACE CMake target.
+#include "display.h"
+
 typedef int display_stub_unused;
+
+#ifdef CONFIG_DISPLAY_ENABLED
+// Drivers that act on hints define their own display_hint().
+__attribute__((weak)) void display_hint(display_hint_t hint) {
+  (void)hint;
+}
+#endif

@@ -36,6 +36,11 @@ static esp_netif_t *s_ap_netif = NULL;
 static bool s_wifi_initialized = false;
 static bool s_sta_connected = false;
 static bool s_bssid_set = false;
+// The last AP that turned the association down. The next scan passes it over
+// while another AP carries the same network: a mesh node can refuse a client
+// (load balancing, a minimum signal level) that its neighbour accepts.
+static uint8_t s_rejected_bssid[6];
+static bool s_rejected_set = false;
 static esp_timer_handle_t s_retry_timer = NULL;
 
 // Saved AP config from init, used to re-enable AP without duplication
@@ -59,11 +64,20 @@ void wifi_set_hostname(const char *device_name) {
   }
 }
 
+// Reconnect to the locked AP, or scan again when that AP refused us.
+static void reconnect(void) {
+  if (s_rejected_set) {
+    xTaskCreate(scan_and_connect_task, "wifi_scan", 4096, NULL, 3, NULL);
+  } else {
+    esp_wifi_connect();
+  }
+}
+
 static void retry_timer_callback(void *arg) {
   if (!s_sta_connected) {
     ESP_LOGI(TAG, "Retry timer fired, reconnecting (attempt %d)...",
              s_retry_num + 1);
-    esp_wifi_connect();
+    reconnect();
   }
 }
 
@@ -106,13 +120,19 @@ static void event_handler(void *arg, esp_event_base_t event_base,
         (wifi_event_sta_disconnected_t *)event_data;
     ESP_LOGI(TAG, "Disconnected from AP, reason: %d", disconnected->reason);
 
+    if (s_bssid_set && (disconnected->reason == WIFI_REASON_ASSOC_FAIL ||
+                        disconnected->reason == WIFI_REASON_AUTH_EXPIRE)) {
+      memcpy(s_rejected_bssid, disconnected->bssid, sizeof(s_rejected_bssid));
+      s_rejected_set = true;
+    }
+
     s_retry_num++;
 
     if (s_retry_num < AP_REENABLE_THRESHOLD) {
       // Fast retries — reconnect immediately
       ESP_LOGI(TAG, "Retrying connection (%d/%d)...", s_retry_num,
                AP_REENABLE_THRESHOLD);
-      esp_wifi_connect();
+      reconnect();
     } else {
       if (s_retry_num == AP_REENABLE_THRESHOLD) {
         xEventGroupSetBits(s_wifi_event_group, WIFI_FAIL_BIT);
@@ -185,17 +205,36 @@ static void wifi_select_best_ap(const char *ssid) {
   }
 
   wifi_ap_record_t *ap_list = malloc(sizeof(wifi_ap_record_t) * ap_count);
-  if (!ap_list) {
+  bool *skip = calloc(ap_count, sizeof(bool));
+  if (!ap_list || !skip) {
+    free(ap_list);
+    free(skip);
     esp_wifi_scan_get_ap_records(&ap_count, NULL);
     return;
   }
 
   esp_wifi_scan_get_ap_records(&ap_count, ap_list);
 
+  // Pass over the AP that refused us, unless it is the only one.
+  int usable = 0;
+  for (int i = 0; i < ap_count; i++) {
+    skip[i] =
+        s_rejected_set && memcmp(ap_list[i].bssid, s_rejected_bssid, 6) == 0;
+    usable += skip[i] ? 0 : 1;
+  }
+  if (usable == 0) {
+    memset(skip, 0, ap_count * sizeof(bool));
+  } else if (usable < ap_count) {
+    ESP_LOGI(TAG, "Skipping " MACSTR ", which refused the association",
+             MAC2STR(s_rejected_bssid));
+  }
+  s_rejected_set = false;
+
   // Find AP with strongest signal
-  int best_idx = 0;
-  for (int i = 1; i < ap_count; i++) {
-    if (ap_list[i].rssi > ap_list[best_idx].rssi) {
+  int best_idx = -1;
+  for (int i = 0; i < ap_count; i++) {
+    if (!skip[i] &&
+        (best_idx < 0 || ap_list[i].rssi > ap_list[best_idx].rssi)) {
       best_idx = i;
     }
   }
@@ -208,6 +247,9 @@ static void wifi_select_best_ap(const char *ssid) {
   int best_5g = -1;
   int best_24 = -1;
   for (int i = 0; i < ap_count; i++) {
+    if (skip[i]) {
+      continue;
+    }
     if (ap_list[i].primary > 14) {
       if (best_5g < 0 || ap_list[i].rssi > ap_list[best_5g].rssi) {
         best_5g = i;
@@ -250,6 +292,7 @@ static void wifi_select_best_ap(const char *ssid) {
   s_bssid_set = true;
 
   free(ap_list);
+  free(skip);
 }
 
 static void wifi_init_base(void) {

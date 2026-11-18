@@ -24,6 +24,7 @@ set( SRC_FILES
     "rtsp/rtsp_handlers.c"
     "rtsp/rtsp_fairplay.c"
     "rtsp/rtsp_crypto.c"
+    "rtsp/rtsp_remote.c"
     "rtsp/rtsp_rsa.c"
     "plist/plist_xml.c"
     "plist/bplist_parser.c"
@@ -131,6 +132,7 @@ set( DEPS
     dac_tas58xx
     dac_tas57xx
     dac_pcm51xx
+    dac_max98091
     husb238a
     display
     audio-resampler
@@ -153,6 +155,26 @@ idf_component_register(
     INCLUDE_DIRS ${INC_DIRS}
     PRIV_REQUIRES ${DEPS}
 )
+
+# Boards without a SPIFFS storage partition serve the web UI from the
+# firmware itself. Generated while configuring rather than as a build step:
+# PlatformIO compiles from CMake's file list and never runs custom commands.
+# A changed page re-runs the configuration.
+if(CONFIG_WEB_UI_EMBEDDED)
+    idf_build_get_property(python PYTHON)
+    file(GLOB www_files "${PROJECT_DIR}/data/www/*")
+    set(www_gen "${PROJECT_DIR}/scripts/gen_www_embedded.py")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+                 ${www_files} "${www_gen}")
+    set(www_c "${CMAKE_CURRENT_BINARY_DIR}/www_embedded.c")
+    execute_process(
+        COMMAND ${python} "${www_gen}" "${PROJECT_DIR}/data/www" "${www_c}"
+        RESULT_VARIABLE www_result)
+    if(NOT www_result EQUAL 0)
+        message(FATAL_ERROR "Embedding the web UI failed")
+    endif()
+    target_sources(${COMPONENT_LIB} PRIVATE "${www_c}")
+endif()
 
 # Enable function wrapping for abort() to intercept panics and mute GPIO
 if(CONFIG_BOARD_SQUEEZEAMP_COMMON)

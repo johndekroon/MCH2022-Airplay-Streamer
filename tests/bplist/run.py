@@ -67,3 +67,32 @@ with tempfile.TemporaryDirectory(prefix="bplist-tests-") as temporary:
         f"PASS: {len(VALID_NAMES)} Unicode round-trips with every output capacity; "
         f"{len(INVALID_NAMES)} malformed UTF-8 sequences rejected"
     )
+
+    # The MediaRemote command sent on the AirPlay 2 event channel, with the
+    # group as an NSKeyedArchiver-encoded NSMutableArray of one string.
+    group = "343F4AF7-9158-4466-AC59-250A1281FFD6"
+    command_id = "8C1E2A55-0F3B-4C8E-9D21-5B7A6E4F3C10"
+    for number in (0, 1, 2, 4, 5):
+        result = subprocess.run(
+            [str(build / "test"), "command", str(number), command_id, group],
+            check=True, stdout=subprocess.PIPE,
+        )
+        decoded = plistlib.loads(result.stdout)
+        assert decoded["type"] == "sendMediaRemoteCommand", decoded
+        assert decoded["modernMediaRemoteCommand"] == str(number), decoded
+        params = decoded["params"]
+        assert params["kMRMediaRemoteOptionSendOptionsNumber"] == 0
+        assert params["kMRMediaRemoteOptionCommandID"] == command_id
+        assert params["kMRMediaRemoteOptionIsRedirectingCommand"] is True
+        archive = plistlib.loads(params["kMRMediaRemoteOptionDestinationDeviceUIDs"])
+        assert archive["$archiver"] == "NSKeyedArchiver"
+        assert archive["$version"] == 100000
+        objects = archive["$objects"]
+        root = objects[archive["$top"]["root"].data]
+        assert objects[0] == "$null"
+        assert objects[root["$class"].data]["$classname"] == "NSMutableArray"
+        assert objects[root["$class"].data]["$classes"] == [
+            "NSMutableArray", "NSArray", "NSObject"]
+        members = [objects[uid.data] for uid in root["NS.objects"]]
+        assert members == [group], members
+    print("PASS: MediaRemote commands decode, with the group in a keyed archive")

@@ -26,13 +26,9 @@ static int send_all(int socket, const uint8_t *data, size_t len) {
   return 0;
 }
 
-int rtsp_crypto_read_block(int socket, rtsp_conn_t *conn, uint8_t *buffer,
-                           size_t buffer_size) {
-  if (!conn || !conn->hap_session || !conn->encrypted_mode) {
-    // Expected during session teardown - not an error
-    return -1;
-  }
-
+int rtsp_crypto_read_block_with(int socket, const uint8_t *key,
+                                uint64_t *nonce_counter, uint8_t *buffer,
+                                size_t buffer_size) {
   // Read 2-byte length header (little-endian).  The socket has SO_RCVTIMEO
   // set for shutdown responsiveness; if it fires after a partial read we
   // must keep waiting rather than return — abandoning N consumed bytes here
@@ -92,21 +88,80 @@ int rtsp_crypto_read_block(int socket, rtsp_conn_t *conn, uint8_t *buffer,
 
   // Decrypt using session keys
   uint8_t nonce[12] = {0};
-  memcpy(nonce + 4, &conn->hap_session->decrypt_nonce, 8);
+  memcpy(nonce + 4, nonce_counter, 8);
 
   unsigned long long plaintext_len;
   if (crypto_aead_chacha20poly1305_ietf_decrypt(
           buffer, &plaintext_len, NULL, encrypted, encrypted_len, len_buf,
-          sizeof(len_buf), nonce, conn->hap_session->decrypt_key) != 0) {
+          sizeof(len_buf), nonce, key) != 0) {
     free(encrypted);
     ESP_LOGE(TAG, "Failed to decrypt frame");
     return -1;
   }
   free(encrypted);
 
-  conn->hap_session->decrypt_nonce++;
+  (*nonce_counter)++;
 
   return (int)plaintext_len;
+}
+
+int rtsp_crypto_read_block(int socket, rtsp_conn_t *conn, uint8_t *buffer,
+                           size_t buffer_size) {
+  if (!conn || !conn->hap_session || !conn->encrypted_mode) {
+    // Expected during session teardown - not an error
+    return -1;
+  }
+  return rtsp_crypto_read_block_with(socket, conn->hap_session->decrypt_key,
+                                     &conn->hap_session->decrypt_nonce, buffer,
+                                     buffer_size);
+}
+
+int rtsp_crypto_write_frame_with(int socket, const uint8_t *key,
+                                 uint64_t *nonce_counter, const uint8_t *data,
+                                 size_t data_len) {
+  size_t offset = 0;
+  while (offset < data_len) {
+    uint16_t block_len = (data_len - offset) > RTSP_ENCRYPTED_BLOCK_MAX
+                             ? RTSP_ENCRYPTED_BLOCK_MAX
+                             : (uint16_t)(data_len - offset);
+
+    uint8_t nonce[12] = {0};
+    memcpy(nonce + 4, nonce_counter, 8);
+
+    // Length prefix and ciphertext go out in one send: as two, the
+    // ciphertext can sit behind Nagle until the peer acknowledges the prefix.
+    size_t frame_len = 2 + block_len + 16; // +16 for Poly1305 tag
+    uint8_t *frame = malloc(frame_len);
+    if (!frame) {
+      ESP_LOGE(TAG, "Failed to allocate encrypted buffer");
+      return -1;
+    }
+    frame[0] = block_len & 0xFF;
+    frame[1] = (block_len >> 8) & 0xFF;
+
+    unsigned long long ct_len;
+    crypto_aead_chacha20poly1305_ietf_encrypt(frame + 2, &ct_len, data + offset,
+                                              block_len, frame, 2, NULL, nonce,
+                                              key);
+
+    if (ct_len != frame_len - 2) {
+      ESP_LOGE(TAG, "Unexpected encrypted length: %llu", ct_len);
+      free(frame);
+      return -1;
+    }
+
+    if (send_all(socket, frame, frame_len) != 0) {
+      ESP_LOGE(TAG, "Failed to send encrypted block");
+      free(frame);
+      return -1;
+    }
+
+    free(frame);
+    (*nonce_counter)++;
+    offset += block_len;
+  }
+
+  return 0;
 }
 
 int rtsp_crypto_write_frame(int socket, rtsp_conn_t *conn, const uint8_t *data,
@@ -115,49 +170,7 @@ int rtsp_crypto_write_frame(int socket, rtsp_conn_t *conn, const uint8_t *data,
     // Expected during session teardown - not an error
     return -1;
   }
-
-  size_t offset = 0;
-  while (offset < data_len) {
-    uint16_t block_len = (data_len - offset) > RTSP_ENCRYPTED_BLOCK_MAX
-                             ? RTSP_ENCRYPTED_BLOCK_MAX
-                             : (uint16_t)(data_len - offset);
-
-    uint8_t len_buf[2];
-    len_buf[0] = block_len & 0xFF;
-    len_buf[1] = (block_len >> 8) & 0xFF;
-
-    uint8_t nonce[12] = {0};
-    memcpy(nonce + 4, &conn->hap_session->encrypt_nonce, 8);
-
-    size_t encrypted_len = block_len + 16; // +16 for Poly1305 tag
-    uint8_t *encrypted = malloc(encrypted_len);
-    if (!encrypted) {
-      ESP_LOGE(TAG, "Failed to allocate encrypted buffer");
-      return -1;
-    }
-
-    unsigned long long ct_len;
-    crypto_aead_chacha20poly1305_ietf_encrypt(
-        encrypted, &ct_len, data + offset, block_len, len_buf, sizeof(len_buf),
-        NULL, nonce, conn->hap_session->encrypt_key);
-
-    if (ct_len != encrypted_len) {
-      ESP_LOGE(TAG, "Unexpected encrypted length: %llu", ct_len);
-      free(encrypted);
-      return -1;
-    }
-
-    if (send_all(socket, len_buf, sizeof(len_buf)) != 0 ||
-        send_all(socket, encrypted, encrypted_len) != 0) {
-      ESP_LOGE(TAG, "Failed to send encrypted block");
-      free(encrypted);
-      return -1;
-    }
-
-    free(encrypted);
-    conn->hap_session->encrypt_nonce++;
-    offset += block_len;
-  }
-
-  return 0;
+  return rtsp_crypto_write_frame_with(socket, conn->hap_session->encrypt_key,
+                                      &conn->hap_session->encrypt_nonce, data,
+                                      data_len);
 }

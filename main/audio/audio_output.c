@@ -68,6 +68,15 @@
 #endif
 #define OUT_FRAME_BYTES (2 * OUT_WORD_SIZE)
 
+// Philips I2S unless the DAC is set up for left-justified data.
+#ifdef CONFIG_I2S_FORMAT_LEFT_JUSTIFIED
+#define I2S_SLOT_CONFIG(bits) \
+  I2S_STD_MSB_SLOT_DEFAULT_CONFIG(bits, I2S_SLOT_MODE_STEREO)
+#else
+#define I2S_SLOT_CONFIG(bits) \
+  I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(bits, I2S_SLOT_MODE_STEREO)
+#endif
+
 /* Max output frames after resampling one input frame */
 #define MAX_RESAMPLE_FRAMES \
   ((size_t)((FRAME_SAMPLES + 2) * ((double)OUTPUT_RATE / 44100) + 16))
@@ -532,8 +541,7 @@ esp_err_t audio_output_init(void) {
 
   i2s_std_config_t std_cfg = {
       .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(OUTPUT_RATE),
-      .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(OUT_WORD_BITS,
-                                                      I2S_SLOT_MODE_STEREO),
+      .slot_cfg = I2S_SLOT_CONFIG(OUT_WORD_BITS),
       .gpio_cfg =
           {
               .mclk = I2S_SCK_PIN,

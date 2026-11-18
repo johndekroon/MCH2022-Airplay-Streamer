@@ -1,0 +1,15 @@
+# flow3r badge. The badge's flash is laid out by its recovery bootloader
+# (flow3r-firmware recovery/partitions.csv):
+#
+#   0x009000 nvs, 0x00F000 phy_init,
+#   0x010000 recovery (factory), 0x090000 app (ota_0), 0x890000 vfs (FAT)
+#
+# This table only tells the build where the app goes and how big it may be
+# (0x90000, 8 MB). It is never flashed (nor
+# is a bootloader); scripts/flow3r_flash.py writes the app alone, so recovery
+# mode and the badge's FAT filesystem stay as they are.
+# Name,   Type, SubType, Offset,   Size,     Flags
+nvs,      data, nvs,     0x9000,   0x6000,
+phy_init, data, phy,     0xf000,   0x1000,
+app,      app,  factory, 0x90000,  0x800000,
+vfs,      data, fat,     0x890000, 0x770000,

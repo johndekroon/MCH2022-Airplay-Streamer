@@ -6,7 +6,7 @@
 # When disabled, only the stub is compiled.
 
 set(ldfragments "")
-if(CONFIG_DISPLAY_DRIVER_ST7789)
+if(CONFIG_DISPLAY_DRIVER_ST7789 OR CONFIG_DISPLAY_DRIVER_GC9A01)
     list(APPEND ldfragments "lvgl_mem.lf")
 endif()
 
@@ -17,7 +17,37 @@ idf_component_register(
 )
 
 if(CONFIG_DISPLAY_ENABLED)
-    if(CONFIG_DISPLAY_DRIVER_ST7789)
+    if(CONFIG_DISPLAY_DRIVER_GC9A01)
+        # Round 240x240 panel (flow3r badge): UI in round_ui.c, rendered with
+        # Montserrat through LVGL's Tiny TTF.
+        target_sources(${COMPONENT_LIB} PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/display_gc9a01.c"
+            "${CMAKE_CURRENT_SOURCE_DIR}/round_ui.c")
+        # The font as a C array, written while configuring (see
+        # scripts/gen_binary_c.py for why not target_add_binary_data()).
+        idf_build_get_property(python PYTHON)
+        set(ttf "${CMAKE_CURRENT_SOURCE_DIR}/fonts/Montserrat-Medium.ttf")
+        set(ttf_c "${CMAKE_CURRENT_BINARY_DIR}/montserrat_ttf.c")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+                     "${ttf}")
+        execute_process(
+            COMMAND ${python} "${PROJECT_DIR}/scripts/gen_binary_c.py"
+                    "${ttf}" "${ttf_c}" montserrat_ttf
+            RESULT_VARIABLE ttf_result)
+        if(NOT ttf_result EQUAL 0)
+            message(FATAL_ERROR "Embedding the display font failed")
+        endif()
+        target_sources(${COMPONENT_LIB} PRIVATE "${ttf_c}")
+        target_link_libraries(${COMPONENT_LIB} PRIVATE
+            idf::esp_lcd
+            idf::esp_driver_gpio
+            idf::esp_driver_spi
+            idf::esp_driver_ledc
+            idf::esp_timer
+            idf::esp_wifi
+            idf::esp_app_format
+            idf::espressif__esp_lvgl_port)
+    elseif(CONFIG_DISPLAY_DRIVER_ST7789)
         target_sources(${COMPONENT_LIB} PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/display_st7789.c")
         target_link_libraries(${COMPONENT_LIB} PRIVATE
@@ -39,6 +69,7 @@ if(CONFIG_DISPLAY_ENABLED)
     target_include_directories(${COMPONENT_LIB} PRIVATE
         "${PROJECT_DIR}/main/rtsp"
         "${PROJECT_DIR}/main/audio"
+        "${PROJECT_DIR}/main/network"
         "${PROJECT_DIR}/main"
         "${PROJECT_DIR}/components/boards"
         "${PROJECT_DIR}/components/board_utils"

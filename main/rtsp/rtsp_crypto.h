@@ -42,3 +42,15 @@ int rtsp_crypto_read_block(int socket, rtsp_conn_t *conn, uint8_t *buffer,
  */
 int rtsp_crypto_write_frame(int socket, rtsp_conn_t *conn, const uint8_t *data,
                             size_t data_len);
+
+/**
+ * The same framing with an explicit key and nonce counter, for a channel
+ * other than the RTSP control connection (the AirPlay 2 event channel).
+ */
+int rtsp_crypto_read_block_with(int socket, const uint8_t *key,
+                                uint64_t *nonce_counter, uint8_t *buffer,
+                                size_t buffer_size);
+
+int rtsp_crypto_write_frame_with(int socket, const uint8_t *key,
+                                 uint64_t *nonce_counter, const uint8_t *data,
+                                 size_t data_len);

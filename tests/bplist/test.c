@@ -27,7 +27,36 @@ static size_t build_info(uint8_t *out, size_t capacity, const char *name) {
                                     key, sizeof(key), 0x1e5a7ffff7ULL, 1);
 }
 
+// "command <number> <command id> <group uuid>": write the MediaRemote command
+// bplist, after checking every smaller capacity fails cleanly.
+static int build_command(char **argv) {
+  unsigned int number = (unsigned int)strtoul(argv[2], NULL, 10);
+  uint8_t reference[1024];
+  size_t length = bplist_build_media_remote_command(
+      reference, sizeof(reference), number, argv[3], argv[4]);
+  if (length == 0) {
+    return 2;
+  }
+  for (size_t capacity = 0; capacity < length; capacity++) {
+    uint8_t *out = malloc(capacity ? capacity : 1);
+    if (!out) {
+      return 1;
+    }
+    size_t actual =
+        bplist_build_media_remote_command(out, capacity, number, argv[3], argv[4]);
+    free(out);
+    if (actual != 0) {
+      fprintf(stderr, "Capacity %zu accepted (need %zu)\n", capacity, length);
+      return 1;
+    }
+  }
+  return fwrite(reference, 1, length, stdout) == length ? 0 : 1;
+}
+
 int main(int argc, char **argv) {
+  if (argc == 5 && strcmp(argv[1], "command") == 0) {
+    return build_command(argv);
+  }
   if (argc != 2 || strlen(argv[1]) % 2 != 0) {
     return 1;
   }

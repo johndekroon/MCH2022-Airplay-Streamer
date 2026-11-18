@@ -1,0 +1,74 @@
+# flow3r badge: ESP32-S3 (16 MB flash, 8 MB octal PSRAM), MAX98091 codec,
+# GC9A01 240x240 round display, two shoulder buttons, 40 LEDs.
+# Layered after sdkconfig.defaults and sdkconfig.defaults.esp32s3.
+CONFIG_BOARD_ESP32S3_GENERIC=n
+CONFIG_BOARD_FLOW3R=y
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="16MB"
+CONFIG_SPIRAM_MODE_OCT=y
+
+# The app slot of the flow3r recovery layout; see the table for why it is
+# never flashed. One app slot only, so no OTA: updates go through recovery.
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="components/boards/partitions-flow3r.csv"
+CONFIG_WEB_UI_EMBEDDED=y
+
+# Logs and flashing over the USB-C port (USB Serial/JTAG), so esptool can
+# reset the badge into the ROM loader by itself.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+# Names
+CONFIG_DEFAULT_DEVICE_NAME="flow3r"
+CONFIG_DEFAULT_AP_SSID="flow3r-AirPlay"
+
+# I2S to the MAX98091 (MCLK 18, BCLK 10, LRCK 11, DOUT 12), left-justified
+# as the codec is set up. The clock follows the source rate (44.1 kHz for
+# AirPlay); the codec's PLL locks to it.
+CONFIG_I2S_SCK_IO=18
+CONFIG_I2S_BCK_IO=10
+CONFIG_I2S_WS_IO=11
+CONFIG_I2S_DO_IO=12
+CONFIG_I2S_GND_IO=-1
+CONFIG_OUTPUT_SAMPLE_RATE_44100=y
+CONFIG_DAC_MAX98091=y
+CONFIG_I2S_FORMAT_LEFT_JUSTIFIED=y
+
+# The generic S3 defaults put an RGB LED on 48 and a battery ADC on 7; the
+# badge's LEDs and battery are handled by its board code.
+CONFIG_LED_RGB_GPIO=-1
+CONFIG_BAT_CHANNEL=-1
+
+# Reading the flow3r firmware's settings.json (FAT, long file names).
+CONFIG_FLOW3R_IMPORT_SETTINGS=y
+CONFIG_FATFS_LFN_HEAP=y
+CONFIG_FATFS_API_ENCODING_UTF_8=y
+
+# Display: GC9A01 on SPI (CLK 41, MOSI 42, CS 40, DC 38), backlight PWM on
+# 46; the reset line is on a port expander and pulsed by the board.
+CONFIG_DISPLAY_ENABLED=y
+CONFIG_DISPLAY_DRIVER_GC9A01=y
+CONFIG_DISPLAY_BUS_SPI=y
+CONFIG_DISPLAY_SPI_CLK=41
+CONFIG_DISPLAY_SPI_MOSI=42
+CONFIG_DISPLAY_SPI_CS=40
+CONFIG_DISPLAY_SPI_DC=38
+CONFIG_DISPLAY_SPI_RST=-1
+CONFIG_DISPLAY_BL_GPIO=46
+CONFIG_DISPLAY_BLANK_TIMEOUT_MS=120000
+CONFIG_DISPLAY_BRIGHTNESS=70
+
+# LVGL 9: 16-bit colour, Tiny TTF for Montserrat with accents and Cyrillic,
+# built-in Montserrat for symbols and the volume digits. The pool lives in
+# PSRAM (components/display/lvgl_mem.lf) and also holds the glyph cache.
+CONFIG_LV_CONF_SKIP=y
+CONFIG_LV_COLOR_FORMAT_RGB565=y
+CONFIG_LV_MEM_SIZE=262144
+CONFIG_LV_FONT_MONTSERRAT_14=y
+CONFIG_LV_FONT_MONTSERRAT_16=y
+CONFIG_LV_FONT_MONTSERRAT_22=y
+CONFIG_LV_FONT_MONTSERRAT_48=y
+CONFIG_LV_FONT_DEFAULT_MONTSERRAT_14=y
+CONFIG_LV_USE_TINY_TTF=y
+CONFIG_LV_TINY_TTF_CACHE_GLYPH_CNT=256
+CONFIG_LV_USE_ARC=y
+CONFIG_LV_USE_LABEL=y
+CONFIG_LV_USE_THEME_DEFAULT=y

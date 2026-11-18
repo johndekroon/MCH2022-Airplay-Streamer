@@ -24,8 +24,14 @@
 #include <stdio.h>
 #include <string.h>
 
-/* Ring buffer size — must be power of two for masking. */
+/* Ring buffer size — must be power of two for masking.  In PSRAM it holds
+ * several minutes, so a viewer that connects afterwards still sees what
+ * happened. */
+#ifdef CONFIG_SPIRAM
+#define LOG_RING_SIZE 65536
+#else
 #define LOG_RING_SIZE 8192
+#endif
 #define LOG_RING_MASK (LOG_RING_SIZE - 1)
 
 #define BROADCAST_TASK_STACK  4096

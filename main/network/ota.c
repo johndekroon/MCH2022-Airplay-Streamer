@@ -7,6 +7,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
+#include "esp_partition.h"
 #include "psa/crypto.h"
 #include <string.h>
 #include <sys/param.h>
@@ -202,6 +203,15 @@ static esp_err_t ota_streaming(httpd_req_t *req) {
 
   ESP_LOGI(TAG, "OTA update successful (streaming)");
   return ESP_OK;
+}
+
+bool ota_supported(void) {
+  if (esp_partition_find_first(ESP_PARTITION_TYPE_DATA,
+                               ESP_PARTITION_SUBTYPE_DATA_OTA, NULL) == NULL) {
+    return false;
+  }
+  const esp_partition_t *next = esp_ota_get_next_update_partition(NULL);
+  return next != NULL && next != esp_ota_get_running_partition();
 }
 
 esp_err_t ota_start_from_http(httpd_req_t *req) {

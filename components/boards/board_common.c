@@ -46,3 +46,12 @@ __attribute__((weak)) bool board_battery_read(int *percent, bool *charging) {
   (void)charging;
   return false;
 }
+
+__attribute__((weak)) bool board_headphones_active(void) {
+  return false;
+}
+
+__attribute__((weak)) bool board_test_action(const char *name) {
+  (void)name;
+  return false;
+}

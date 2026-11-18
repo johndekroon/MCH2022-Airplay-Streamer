@@ -81,6 +81,7 @@
 <div class='kv' style='margin-bottom:14px'>
 <div class='full'><label>Running</label><span id='i-fw'>-</span></div>
 </div>
+<div id='ota-form'>
 <div class='file-row'><input type='file' id='fw-file' accept='.bin' hidden>
 <button class='btn btn-secondary' onclick='$("fw-file").click()'>Choose file</button>
 <span class='file-name' id='fw-name'>No file selected</span></div>
@@ -88,6 +89,8 @@
 <div class='progress' id='ota-bar' hidden><div></div></div>
 <div id='ota-msg' class='msg'></div>
 <p class='hint'>The app image (<code>.bin</code>) only. The web pages live in a separate partition that this does not update.</p>
+</div>
+<p class='hint' id='ota-none' hidden>This board has no second firmware slot, so it cannot update itself over the network. Install new firmware through its recovery mode instead.</p>
 </div>
 <div class='card'><h2>Device</h2>
 <div class='kv'>
@@ -362,6 +365,8 @@ function a(href,text){var e=Shell.el('a','btn btn-secondary',text);e.href=href;r
 function showInfo(i){
   $('setup-card').hidden=!!(i.wifi_connected||i.eth_connected);
   $('i-fw').textContent=i.firmware_version||'-';
+  /* Older firmware does not say, and can always update itself. */
+  $('ota-form').hidden=i.ota===false;$('ota-none').hidden=i.ota!==false;
   $('i-up').textContent=uptime(i.uptime_s);
   $('i-heap').textContent=Math.round(i.free_heap/1024)+' KB';
   $('i-reset').textContent=i.reset_reason||'-';

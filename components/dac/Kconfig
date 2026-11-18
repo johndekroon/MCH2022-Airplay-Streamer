@@ -37,6 +37,16 @@ menu "DAC Configuration"
             ESP32-A1S Audio Kit). The board must register it at runtime via
             dac_register().
 
+    config DAC_MAX98091
+        bool "Maxim MAX98091 (flow3r badge codec)"
+        default n
+        help
+            Build the MAX98091 codec driver used on the flow3r badge. The
+            codec keeps a fixed gain per output and AirPlay's volume is
+            applied in software, so this driver does not set
+            DAC_CONTROLS_VOLUME. The board must register it at runtime via
+            dac_register().
+
     config DAC_CONTROLS_VOLUME
         bool
         default y if DAC_TAS57XX || DAC_TAS58XX || DAC_ES8311 || DAC_ES8388 || DAC_PCM51XX

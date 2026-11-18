@@ -4,6 +4,7 @@
 #include "spiffs_storage.h"
 
 #include "esp_log.h"
+#include "esp_partition.h"
 #include "esp_spiffs.h"
 
 static const char *TAG = "spiffs";
@@ -12,6 +13,17 @@ static bool s_mounted = false;
 esp_err_t spiffs_storage_init(void) {
   if (s_mounted) {
     return ESP_OK;
+  }
+
+  // Only a SPIFFS partition labelled "storage" is ever mounted (or, failing
+  // that, formatted). A board without one, like the flow3r badge whose own
+  // FAT filesystem sits where SPIFFS would, carries its web pages in the
+  // firmware instead.
+  if (esp_partition_find_first(ESP_PARTITION_TYPE_DATA,
+                               ESP_PARTITION_SUBTYPE_DATA_SPIFFS,
+                               "storage") == NULL) {
+    ESP_LOGI(TAG, "No SPIFFS storage partition");
+    return ESP_ERR_NOT_FOUND;
   }
 
   esp_vfs_spiffs_conf_t conf = {

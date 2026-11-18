@@ -112,7 +112,24 @@ menu "Airplay ESP Configuration"
         endmenu
     endmenu
 
+    config WEB_UI_EMBEDDED
+        bool "Build the web UI into the firmware"
+        default y if BOARD_FLOW3R
+        default n
+        help
+            Serve the web pages from the firmware image instead of the SPIFFS
+            "storage" partition, for boards that have none (the flow3r badge
+            keeps its own filesystem there). No SPIFFS image is built, and a
+            page uploaded over /api/fs has nowhere to go.
+
     menu "WiFi Configuration"
+    config DEFAULT_DEVICE_NAME
+        string "Default device name"
+        default "ESP32 AirPlay"
+        help
+            Name the receiver shows up as on AirPlay until one is set in the
+            web UI.
+
     config DEFAULT_AP_SSID
         string "Access Point SSID"
         default "ESP32-AirPlay-Setup"
@@ -245,6 +262,17 @@ menu "Airplay ESP Configuration"
             needs its driver to agree. Costs about 12 KB more internal RAM,
             16 KB with the software EQ: the DMA ring doubles, and the words
             need buffers of their own.
+
+    config I2S_FORMAT_LEFT_JUSTIFIED
+        bool "Left-justified (MSB) I2S framing"
+        depends on AUDIO_OUTPUT_I2S
+        default y if DAC_MAX98091
+        default n
+        help
+            Send the data MSB-first starting on the word-select edge
+            (left-justified) instead of one bit clock after it (Philips
+            I2S). Only for a DAC set up for that format: the flow3r badge's
+            MAX98091 runs left-justified, as its own firmware sets it up.
 
     choice OUTPUT_SAMPLE_RATE
         prompt "Output sample rate"
@@ -394,12 +422,15 @@ menu "Airplay ESP Configuration"
                     bool "SH1107 (128x128) OLED"
                 config DISPLAY_DRIVER_ST7789
                     bool "ST7789 TFT"
+                config DISPLAY_DRIVER_GC9A01
+                    bool "GC9A01 240x240 round TFT (flow3r badge)"
+                    depends on IDF_TARGET_ESP32S3
             endchoice
 
             choice DISPLAY_HEIGHT
                 prompt "Display height"
                 default DISPLAY_HEIGHT_64
-                depends on !DISPLAY_DRIVER_ST7789
+                depends on !DISPLAY_DRIVER_ST7789 && !DISPLAY_DRIVER_GC9A01
                 help
                     Select the display pixel height. 128x32 displays use
                     a compact two-line layout with scrolling text.
@@ -413,7 +444,7 @@ menu "Airplay ESP Configuration"
 
             choice DISPLAY_BUS
                 prompt "Display bus"
-                default DISPLAY_BUS_SPI if DISPLAY_DRIVER_ST7789
+                default DISPLAY_BUS_SPI if DISPLAY_DRIVER_ST7789 || DISPLAY_DRIVER_GC9A01
                 default DISPLAY_BUS_I2C
                 help
                     Select the communication bus for the display.
@@ -480,7 +511,7 @@ menu "Airplay ESP Configuration"
                 config DISPLAY_BL_GPIO
                     int "Display backlight GPIO"
                     default -1
-                    depends on DISPLAY_DRIVER_ST7789
+                    depends on DISPLAY_DRIVER_ST7789 || DISPLAY_DRIVER_GC9A01
                     help
                         GPIO pin for the display backlight.
                         Set to -1 if not used or always on.
@@ -539,6 +570,19 @@ menu "Airplay ESP Configuration"
                     with no AirPlay/Bluetooth/USB connection. It wakes again
                     as soon as a source connects. Set to 0 to keep the
                     "AirPlay Ready" screen on indefinitely.
+
+                    On the GC9A01 the backlight goes off instead, and a
+                    button press wakes it as well. The Wi-Fi setup screen
+                    stays on.
+
+            config DISPLAY_BRIGHTNESS
+                int "Backlight brightness (percent)"
+                default 70
+                range 5 100
+                depends on DISPLAY_DRIVER_GC9A01
+                help
+                    Backlight level while the screen is on. The flow3r
+                    backlight is PWM-dimmed; lower saves battery.
         endif
     endmenu
 

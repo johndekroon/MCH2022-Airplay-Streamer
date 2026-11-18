@@ -48,6 +48,11 @@ typedef struct {
   uint64_t encrypt_nonce;
   uint64_t decrypt_nonce;
 
+  // AirPlay 2 event channel keys (receiver to sender commands). The channel
+  // has its own nonce counters, kept by its owner.
+  uint8_t event_encrypt_key[HAP_CHACHA20_KEY_SIZE];
+  uint8_t event_decrypt_key[HAP_CHACHA20_KEY_SIZE];
+
   // Session state
   int pair_verify_state;
   int pair_setup_state;

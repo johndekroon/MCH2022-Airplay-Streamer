@@ -305,3 +305,19 @@ size_t bplist_build_info_response(uint8_t *out, size_t capacity,
                                   const uint8_t *public_key,
                                   size_t public_key_len, uint64_t features,
                                   int64_t protocol_version);
+
+/**
+ * Build a MediaRemote command for the AirPlay 2 event channel: the body of a
+ * "POST /command" the receiver sends to the sender to play, pause or skip.
+ * @param out Output buffer
+ * @param capacity Buffer capacity
+ * @param command MediaRemote command number (0 play, 1 pause, 2 toggle
+ *                play/pause, 3 stop, 4 next, 5 previous)
+ * @param command_id A fresh UUID string identifying this command
+ * @param group_uuid The groupUUID the sender gave in SETUP
+ * @return Length of generated bplist, or 0 on error
+ */
+size_t bplist_build_media_remote_command(uint8_t *out, size_t capacity,
+                                         unsigned int command,
+                                         const char *command_id,
+                                         const char *group_uuid);

@@ -37,3 +37,10 @@ components/dac_tas58xx/TAS58xx Tuning Guide.pdf
 # with components/display/make_background.py; the driver renders a blank
 # background without it. See docs/features/tft-display.md.
 data/bg/
+
+# flow3r: flash backups and partition dumps (scripts/flow3r_flash.py)
+backups/
+# Host UI renders and their LVGL build
+tests/round_ui/.build/
+tests/round_ui/out/
+tests/round_ui/sheet.png

@@ -20,11 +20,17 @@
 #include "esp_wifi.h"
 
 #include "playback_control.h"
+#ifdef CONFIG_BOARD_TEST_HOOKS
+#include "board_common.h"
+#endif
 #include "settings.h"
 #include "led.h"
 #include "wifi.h"
 #include "ethernet.h"
 #include "ota.h"
+#ifdef CONFIG_WEB_UI_EMBEDDED
+#include "www_embedded.h"
+#endif
 #include "log_stream.h"
 #include "rtsp_server.h"
 #include "playback_events.h"
@@ -213,6 +219,22 @@ static void register_uri(httpd_uri_t *uri) {
   httpd_register_uri_handler(s_server, uri);
 }
 
+#ifdef CONFIG_BOARD_TEST_HOOKS
+// POST /api/test/action with the action's name as the body, e.g. "next".
+static esp_err_t test_action_handler(httpd_req_t *req) {
+  char name[32] = {0};
+  int len = req->content_len < sizeof(name) - 1 ? (int)req->content_len
+                                                : (int)sizeof(name) - 1;
+  if (len <= 0 || httpd_req_recv(req, name, len) != len) {
+    return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "No action");
+  }
+  if (!board_test_action(name)) {
+    return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Unknown action");
+  }
+  return httpd_resp_sendstr(req, "ok");
+}
+#endif
+
 #define SPIFFS_CHUNK_SIZE 1024
 
 static esp_err_t serve_spiffs_file(httpd_req_t *req, const char *path,
@@ -228,6 +250,16 @@ static esp_err_t serve_spiffs_file(httpd_req_t *req, const char *path,
     f = fopen(gz_path, "r");
   }
   if (!f) {
+#ifdef CONFIG_WEB_UI_EMBEDDED
+    // No storage partition on this board: the pages are in the firmware.
+    const uint8_t *data = NULL;
+    size_t len = 0;
+    if (www_embedded_find(path, &data, &len)) {
+      httpd_resp_set_type(req, content_type);
+      httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+      return httpd_resp_send(req, (const char *)data, (ssize_t)len);
+    }
+#endif
     ESP_LOGE(TAG, "Failed to open %s", path);
     httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "File not found");
     return ESP_FAIL;
@@ -1315,6 +1347,13 @@ static esp_err_t ota_update_handler(httpd_req_t *req) {
     return ESP_FAIL;
   }
 
+  if (!ota_supported()) {
+    httpd_resp_set_status(req, "501 Not Implemented");
+    httpd_resp_sendstr(req, "This board has no second firmware slot. Install "
+                            "new firmware through its recovery mode.\n");
+    return ESP_FAIL;
+  }
+
   // Stop AirPlay to free resources during OTA
   ESP_LOGI(TAG, "Stopping AirPlay for OTA update");
   rtsp_server_stop();
@@ -1438,6 +1477,7 @@ static esp_err_t system_info_handler(httpd_req_t *req) {
   }
   const esp_app_desc_t *app_desc = esp_app_get_description();
   cJSON_AddStringToObject(info, "firmware_version", app_desc->version);
+  cJSON_AddBoolToObject(info, "ota", ota_supported());
   cJSON_AddStringToObject(info, "reset_reason",
                           reset_reason_str(esp_reset_reason()));
   const int64_t uptime_s = esp_timer_get_time() / 1000000;
@@ -3263,6 +3303,9 @@ esp_err_t web_server_start(uint16_t port) {
   // unchecked, so an undercount silently drops whatever registers last, which
   // is log_stream's /ws/logs. Keep these in step with the handlers below.
   config.max_uri_handlers = 43; // 37 here + /ws/logs, plus 5 spare
+#ifdef CONFIG_BOARD_TEST_HOOKS
+  config.max_uri_handlers += 1; // /api/test/action
+#endif
 #ifdef CONFIG_SENDSPIN_ENABLE
   config.max_uri_handlers += 5; // /sendspin + mode get/post + unpair + reset
   // The Sendspin server holds its WebSocket open for as long as the speaker
@@ -3636,6 +3679,13 @@ esp_err_t web_server_start(uint16_t port) {
                                   .method = HTTP_POST,
                                   .handler = hf_flow_post_handler};
   register_uri(&hf_flow_post_uri);
+#endif
+
+#ifdef CONFIG_BOARD_TEST_HOOKS
+  httpd_uri_t test_action_uri = {.uri = "/api/test/action",
+                                 .method = HTTP_POST,
+                                 .handler = test_action_handler};
+  register_uri(&test_action_uri);
 #endif
 
   log_stream_register(s_server);

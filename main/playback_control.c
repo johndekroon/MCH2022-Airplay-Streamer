@@ -23,6 +23,7 @@
 #include "dac.h"
 #include "dacp_client.h"
 #include "playback_events.h"
+#include "rtsp_remote.h"
 #include "rtsp_server.h"
 #include "settings.h"
 
@@ -161,9 +162,18 @@ void playback_control_play_pause(void) {
       rtsp_server_request_resume();
       dacp_send_playpause();
       ESP_LOGI(TAG, "AirPlay play/pause sent via DACP");
-    } else {
-      // Fallback: mute/unmute the DAC locally when no DACP session
+    } else if (rtsp_remote_available()) {
+      // AirPlay 2: the sender pauses its stream itself. A command it has not
+      // answered yet is dropped, not answered with a local mute.
+      if (rtsp_remote_send(RTSP_REMOTE_PLAY_PAUSE) == ESP_OK) {
+        ESP_LOGI(TAG, "AirPlay play/pause sent over the event channel");
+      }
+    } else if (s_muted || playback_events_any_playing()) {
+      // Fallback: mute/unmute the DAC locally when the sender can't be told
       playback_control_set_muted(!s_muted);
+    } else {
+      // Muting with nothing playing would silence the next stream.
+      ESP_LOGI(TAG, "Play/pause: nothing is playing");
     }
     break;
   }
@@ -238,8 +248,12 @@ void playback_control_volume_down(void) {
 void playback_control_next(void) {
   switch (s_source) {
   case PLAYBACK_SOURCE_AIRPLAY:
-    dacp_send_next();
-    ESP_LOGI(TAG, "AirPlay next track via DACP");
+    if (!dacp_is_active() && rtsp_remote_available()) {
+      rtsp_remote_send(RTSP_REMOTE_NEXT);
+    } else {
+      dacp_send_next();
+      ESP_LOGI(TAG, "AirPlay next track via DACP");
+    }
     break;
 #ifdef CONFIG_BT_A2DP_ENABLE
   case PLAYBACK_SOURCE_BLUETOOTH:
@@ -264,8 +278,12 @@ void playback_control_next(void) {
 void playback_control_prev(void) {
   switch (s_source) {
   case PLAYBACK_SOURCE_AIRPLAY:
-    dacp_send_prev();
-    ESP_LOGI(TAG, "AirPlay prev track via DACP");
+    if (!dacp_is_active() && rtsp_remote_available()) {
+      rtsp_remote_send(RTSP_REMOTE_PREVIOUS);
+    } else {
+      dacp_send_prev();
+      ESP_LOGI(TAG, "AirPlay prev track via DACP");
+    }
     break;
 #ifdef CONFIG_BT_A2DP_ENABLE
   case PLAYBACK_SOURCE_BLUETOOTH:
@@ -285,6 +303,11 @@ void playback_control_prev(void) {
   default:
     break;
   }
+}
+
+bool playback_control_can_skip(void) {
+  return s_source != PLAYBACK_SOURCE_AIRPLAY || dacp_is_active() ||
+         rtsp_remote_available();
 }
 
 void playback_control_set_muted(bool muted) {

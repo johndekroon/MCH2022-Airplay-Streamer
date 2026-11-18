@@ -4,6 +4,7 @@
 #pragma once
 
 #include "esp_err.h"
+#include "sdkconfig.h"
 #include <stdbool.h>
 
 /**
@@ -11,7 +12,11 @@
  */
 
 // Default device name (used if none configured)
+#ifdef CONFIG_DEFAULT_DEVICE_NAME
+#define SETTINGS_DEFAULT_DEVICE_NAME CONFIG_DEFAULT_DEVICE_NAME
+#else
 #define SETTINGS_DEFAULT_DEVICE_NAME "ESP32 AirPlay"
+#endif
 
 /**
  * Initialize settings module (call once at startup)

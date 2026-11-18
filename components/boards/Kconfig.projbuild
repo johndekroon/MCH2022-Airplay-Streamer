@@ -147,6 +147,11 @@ menu "Board Configuration"
             depends on IDF_TARGET_ESP32S3
             select DAC_PCM51XX
 
+        config BOARD_FLOW3R
+            bool "flow3r badge (ESP32-S3, MAX98091, GC9A01)"
+            depends on IDF_TARGET_ESP32S3
+            select DAC_MAX98091
+
     endchoice
 
     config BOARD_TARGET_PATH
@@ -185,6 +190,26 @@ menu "Board Configuration"
         default "loud-esp32" if BOARD_AMPED_ESP32_S3
         default "loud-esp32" if BOARD_AMPED_ESPARAGUS
         default "amped-esparagus-plus-s3" if BOARD_AMPED_ESPARAGUS_PLUS_S3
+        default "flow3r" if BOARD_FLOW3R
+
+    config BOARD_TEST_HOOKS
+        bool "Test hooks: simulated button presses over HTTP"
+        default n
+        help
+            Adds POST /api/test/action?name=<action> to the web server, which
+            runs a board input action (e.g. "play/pause", "next", "volume up"
+            on the flow3r) exactly as a button press would. For testing on
+            the device; leave off in released firmware.
+
+    config FLOW3R_IMPORT_SETTINGS
+        bool "Use the badge firmware's Wi-Fi network, name and button swap"
+        depends on BOARD_FLOW3R
+        default y
+        help
+            At boot, read settings.json from the flow3r firmware's FAT
+            partition (read only) and take over its Wi-Fi network when none
+            is configured here yet, its hostname as the AirPlay name when
+            that was changed from "flow3r", and its "Swap Buttons" choice.
 
     config BOARD_SQUEEZEAMP_COMMON
         bool

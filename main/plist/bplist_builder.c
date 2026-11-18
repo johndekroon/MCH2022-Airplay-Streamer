@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "audio_stream.h"
@@ -34,11 +35,21 @@ static bool bplist_write_length(uint8_t *out, size_t capacity, size_t *pos,
     out[(*pos)++] = marker_base | (uint8_t)length;
     return true;
   }
-  if (length > UINT8_MAX || !bplist_has_room(*pos, 3, capacity)) {
+  if (length <= UINT8_MAX) {
+    if (!bplist_has_room(*pos, 3, capacity)) {
+      return false;
+    }
+    out[(*pos)++] = marker_base | 0x0F;
+    out[(*pos)++] = 0x10;
+    out[(*pos)++] = (uint8_t)length;
+    return true;
+  }
+  if (length > UINT16_MAX || !bplist_has_room(*pos, 4, capacity)) {
     return false;
   }
   out[(*pos)++] = marker_base | 0x0F;
-  out[(*pos)++] = 0x10;
+  out[(*pos)++] = 0x11;
+  out[(*pos)++] = (uint8_t)(length >> 8);
   out[(*pos)++] = (uint8_t)length;
   return true;
 }
@@ -767,4 +778,193 @@ size_t bplist_build_info_response(uint8_t *out, size_t capacity,
   }
 
   return pos;
+}
+
+// An object table built front to back: every add returns the new object's
+// reference, so containers are written after their members. Any write that
+// does not fit clears `ok`; the builders check it once at the end.
+#define BPLIST_WRITER_MAX_OBJECTS 32
+
+typedef struct {
+  uint8_t *out;
+  size_t capacity;
+  size_t pos;
+  size_t offsets[BPLIST_WRITER_MAX_OBJECTS];
+  size_t count;
+  bool ok;
+} bplist_writer_t;
+
+static void bplist_writer_init(bplist_writer_t *w, uint8_t *out,
+                               size_t capacity) {
+  memset(w, 0, sizeof(*w));
+  w->out = out;
+  w->capacity = capacity;
+  w->ok = out != NULL && capacity >= sizeof(BPLIST_MAGIC);
+  if (w->ok) {
+    memcpy(out, BPLIST_MAGIC, sizeof(BPLIST_MAGIC));
+    w->pos = sizeof(BPLIST_MAGIC);
+  }
+}
+
+static uint8_t bplist_writer_begin(bplist_writer_t *w) {
+  if (w->count >= BPLIST_WRITER_MAX_OBJECTS) {
+    w->ok = false;
+    return 0;
+  }
+  w->offsets[w->count] = w->pos;
+  return (uint8_t)w->count++;
+}
+
+static uint8_t bplist_add_string(bplist_writer_t *w, const char *value) {
+  uint8_t ref = bplist_writer_begin(w);
+  w->ok =
+      w->ok && bplist_write_utf8_string(w->out, w->capacity, &w->pos, value);
+  return ref;
+}
+
+static uint8_t bplist_add_int(bplist_writer_t *w, uint64_t value) {
+  uint8_t ref = bplist_writer_begin(w);
+  w->ok = w->ok && bplist_write_int(w->out, w->capacity, &w->pos, value);
+  return ref;
+}
+
+static uint8_t bplist_add_true(bplist_writer_t *w) {
+  uint8_t ref = bplist_writer_begin(w);
+  w->ok = w->ok && bplist_has_room(w->pos, 1, w->capacity);
+  if (w->ok) {
+    w->out[w->pos++] = 0x09;
+  }
+  return ref;
+}
+
+// A keyed archive's object reference (CF$UID), one byte wide.
+static uint8_t bplist_add_uid(bplist_writer_t *w, uint8_t value) {
+  uint8_t ref = bplist_writer_begin(w);
+  w->ok = w->ok && bplist_has_room(w->pos, 2, w->capacity);
+  if (w->ok) {
+    w->out[w->pos++] = 0x80;
+    w->out[w->pos++] = value;
+  }
+  return ref;
+}
+
+static uint8_t bplist_add_data(bplist_writer_t *w, const uint8_t *data,
+                               size_t len) {
+  uint8_t ref = bplist_writer_begin(w);
+  w->ok = w->ok && bplist_write_data(w->out, w->capacity, &w->pos, data, len);
+  return ref;
+}
+
+static uint8_t bplist_add_array(bplist_writer_t *w, const uint8_t *refs,
+                                size_t count) {
+  uint8_t ref = bplist_writer_begin(w);
+  w->ok =
+      w->ok && bplist_write_array(w->out, w->capacity, &w->pos, refs, count);
+  return ref;
+}
+
+static uint8_t bplist_add_dict(bplist_writer_t *w, const uint8_t *keys,
+                               const uint8_t *values, size_t count) {
+  uint8_t ref = bplist_writer_begin(w);
+  w->ok = w->ok &&
+          bplist_write_dict(w->out, w->capacity, &w->pos, keys, values, count);
+  return ref;
+}
+
+static size_t bplist_writer_finish(bplist_writer_t *w, uint8_t top) {
+  if (!w->ok ||
+      !bplist_finish(w->out, w->capacity, &w->pos, w->offsets, w->count, top)) {
+    return 0;
+  }
+  return w->pos;
+}
+
+// NSKeyedArchiver encoding of an NSMutableArray holding one string, as
+// MediaRemote expects for kMRMediaRemoteOptionDestinationDeviceUIDs.
+static size_t bplist_build_string_array_archive(uint8_t *out, size_t capacity,
+                                                const char *value) {
+  bplist_writer_t w;
+  bplist_writer_init(&w, out, capacity);
+
+  uint8_t version_key = bplist_add_string(&w, "$version");
+  uint8_t version = bplist_add_int(&w, 100000);
+  uint8_t archiver_key = bplist_add_string(&w, "$archiver");
+  uint8_t archiver = bplist_add_string(&w, "NSKeyedArchiver");
+  uint8_t top_key = bplist_add_string(&w, "$top");
+  uint8_t root_key = bplist_add_string(&w, "root");
+  uint8_t root_uid = bplist_add_uid(&w, 1);
+  uint8_t top = bplist_add_dict(&w, &root_key, &root_uid, 1);
+
+  // $objects: [$null, the array, the string, the array's class]
+  uint8_t objects_key = bplist_add_string(&w, "$objects");
+  uint8_t null_string = bplist_add_string(&w, "$null");
+  uint8_t ns_objects_key = bplist_add_string(&w, "NS.objects");
+  uint8_t element_uid = bplist_add_uid(&w, 2);
+  uint8_t ns_objects = bplist_add_array(&w, &element_uid, 1);
+  uint8_t class_key = bplist_add_string(&w, "$class");
+  uint8_t class_uid = bplist_add_uid(&w, 3);
+  const uint8_t array_keys[] = {ns_objects_key, class_key};
+  const uint8_t array_values[] = {ns_objects, class_uid};
+  uint8_t array = bplist_add_dict(&w, array_keys, array_values, 2);
+  uint8_t element = bplist_add_string(&w, value);
+  uint8_t classname_key = bplist_add_string(&w, "$classname");
+  uint8_t mutable_array = bplist_add_string(&w, "NSMutableArray");
+  uint8_t classes_key = bplist_add_string(&w, "$classes");
+  const uint8_t class_names[] = {mutable_array,
+                                 bplist_add_string(&w, "NSArray"),
+                                 bplist_add_string(&w, "NSObject")};
+  uint8_t classes = bplist_add_array(&w, class_names, 3);
+  const uint8_t class_keys[] = {classname_key, classes_key};
+  const uint8_t class_values[] = {mutable_array, classes};
+  uint8_t class_def = bplist_add_dict(&w, class_keys, class_values, 2);
+  const uint8_t object_refs[] = {null_string, array, element, class_def};
+  uint8_t objects = bplist_add_array(&w, object_refs, 4);
+
+  const uint8_t keys[] = {version_key, archiver_key, top_key, objects_key};
+  const uint8_t values[] = {version, archiver, top, objects};
+  return bplist_writer_finish(&w, bplist_add_dict(&w, keys, values, 4));
+}
+
+size_t bplist_build_media_remote_command(uint8_t *out, size_t capacity,
+                                         unsigned int command,
+                                         const char *command_id,
+                                         const char *group_uuid) {
+  if (!out || !command_id || !group_uuid) {
+    return 0;
+  }
+  uint8_t archive[512];
+  size_t archive_len =
+      bplist_build_string_array_archive(archive, sizeof(archive), group_uuid);
+  if (archive_len == 0) {
+    return 0;
+  }
+  char command_string[12];
+  snprintf(command_string, sizeof(command_string), "%u", command);
+
+  bplist_writer_t w;
+  bplist_writer_init(&w, out, capacity);
+
+  uint8_t type_key = bplist_add_string(&w, "type");
+  uint8_t type = bplist_add_string(&w, "sendMediaRemoteCommand");
+  uint8_t command_key = bplist_add_string(&w, "modernMediaRemoteCommand");
+  uint8_t command_value = bplist_add_string(&w, command_string);
+  uint8_t params_key = bplist_add_string(&w, "params");
+
+  const uint8_t param_keys[] = {
+      bplist_add_string(&w, "kMRMediaRemoteOptionSendOptionsNumber"),
+      bplist_add_string(&w, "kMRMediaRemoteOptionCommandID"),
+      bplist_add_string(&w, "kMRMediaRemoteOptionIsRedirectingCommand"),
+      bplist_add_string(&w, "kMRMediaRemoteOptionDestinationDeviceUIDs"),
+  };
+  const uint8_t param_values[] = {
+      bplist_add_int(&w, 0),
+      bplist_add_string(&w, command_id),
+      bplist_add_true(&w),
+      bplist_add_data(&w, archive, archive_len),
+  };
+  uint8_t params = bplist_add_dict(&w, param_keys, param_values, 4);
+
+  const uint8_t keys[] = {type_key, command_key, params_key};
+  const uint8_t values[] = {type, command_value, params};
+  return bplist_writer_finish(&w, bplist_add_dict(&w, keys, values, 3));
 }

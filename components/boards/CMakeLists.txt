@@ -1,10 +1,14 @@
 # During component requirements scanning, CONFIG_ vars are not yet available.
 # We must declare all possible dependencies upfront.
-set(PRIV_REQUIRES esp_driver_gpio nvs_flash esp_driver_i2c esp_driver_spi esp_adc dac dac_tas57xx dac_tas58xx dac_es8311 dac_es8388 dac_pcm51xx esp_eth bt main board_utils husb238a)
+set(PRIV_REQUIRES esp_driver_gpio nvs_flash esp_driver_i2c esp_driver_spi esp_adc dac dac_tas57xx dac_tas58xx dac_es8311 dac_es8388 dac_pcm51xx dac_max98091 esp_eth bt main board_utils husb238a)
 
 if(IDF_TARGET STREQUAL "esp32s3")
     list(APPEND PRIV_REQUIRES espressif__esp_lvgl_port)
 endif()
+
+# flow3r: display hints, LED ring, and reading the badge firmware's settings
+list(APPEND PRIV_REQUIRES display espressif__led_strip espressif__cjson
+     esp_timer esp_partition fatfs wear_levelling)
 
 if(CONFIG_BOARD_TARGET_PATH)
     set(boards_dir ${CONFIG_BOARD_TARGET_PATH})

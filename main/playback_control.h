@@ -62,6 +62,13 @@ void playback_control_next(void);
 void playback_control_prev(void);
 
 /**
+ * Whether next/previous can reach the active source. An AirPlay sender takes
+ * them over DACP (AirPlay 1) or the AirPlay 2 event channel; a sender that
+ * offers neither cannot be skipped from here.
+ */
+bool playback_control_can_skip(void);
+
+/**
  * Toggle mute/unmute (AirPlay only — mirrors local mute logic from play/pause).
  */
 void playback_control_toggle_mute(void);

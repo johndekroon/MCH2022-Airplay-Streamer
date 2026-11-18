@@ -87,3 +87,18 @@ void board_power_off(void);
  *         otherwise (the default for boards without a battery monitor).
  */
 bool board_battery_read(int *percent, bool *charging);
+
+/**
+ * @brief Whether audio currently goes to headphones rather than speakers.
+ *
+ * @return true on boards that switch to a headphone jack and have something
+ *         plugged in; false otherwise (the default).
+ */
+bool board_headphones_active(void);
+
+/**
+ * Carry out a named input action as if a button had been pressed, for
+ * testing on the device. Only reachable with CONFIG_BOARD_TEST_HOOKS.
+ * @return true if the board knows the action and queued it.
+ */
+bool board_test_action(const char *name);

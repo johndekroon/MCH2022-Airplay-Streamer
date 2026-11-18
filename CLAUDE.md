@@ -83,6 +83,7 @@ idf.py -p /dev/ttyUSB0 monitor
 | `louder-esp32-s3` | ESP32-S3 + TAS5805M | |
 | `louder-esp32-s3-mini` | Louder-ESP32-Mini: ESP32-S3 + TAS5805M | Bridged (PBTL) in copper: `CONFIG_TAS58XX_FORCE_PBTL` is not optional |
 | `louder-esp32-s3-mini-uac` | Same, as a USB speaker | Extends louder-esp32-s3-mini + `defaults.uac` |
+| `flow3r` | flow3r badge: ESP32-S3 + MAX98091 + GC9A01 round display | Installs into the app slot beside flow3r recovery; upload only via `scripts/flow3r_flash.py` (never a bootloader/partition table); no OTA, web UI embedded |
 
 Bluetooth Classic only exists on the original ESP32, so the S3 revision of a board never has a `-bt` environment.
 
@@ -159,10 +160,13 @@ components/
 ├── dac_tas57xx/            # TI TAS57xx (TAS5756/5754/5751) DAC driver with hybrid flow DSP
 ├── dac_tas58xx/            # TI TAS58xx (TAS5825M/TAS5805M) driver with on-chip DSP + biquad chains
 ├── dac_es8311/             # Everest ES8311 codec driver
+├── dac_max98091/           # Maxim MAX98091 codec (flow3r): fixed analog gain, software volume, jack switching
 ├── husb238a/               # HUSB238A USB-PD trigger: asks a USB-C charger for up to 20 V
 ├── display/                # Display drivers
 │   ├── display.c           # Common display API
 │   ├── display_st7789.c    # ST7789 TFT with LVGL 9 rendering (ESP32-S3)
+│   ├── display_gc9a01.c    # GC9A01 round TFT (flow3r): panel, backlight, state collection
+│   ├── round_ui.c          # Pure-LVGL round now-playing UI (host-rendered by tests/round_ui)
 │   └── display_stub.c      # No-op stub when display disabled
 ├── boards/                 # Board support (HAL) + partition tables
 │   ├── board_common.c      # Shared board utilities
@@ -176,7 +180,8 @@ components/
 │   ├── hifi-esp32/         # HiFi-ESP32(-S3) / HiFi-Esparagus(-S3) (PCM5100)
 │   ├── hifi-esp32-plus/    # PCM5122 over I2C: HiFi-ESP32-Plus(-S3), Amped-ESP32-Plus(-S3)
 │   ├── loud-esp32/         # Loud-ESP32(-S3), Loud-Esparagus, Esparagus-Echo, Amped-ESP32(-S3), Amped-Esparagus (RTSP-gated amp enable pin)
-│   └── esparagus-audio-brick/ # Esparagus Audio Brick (ESP32/S3 + TAS58xx + W5500)
+│   ├── esparagus-audio-brick/ # Esparagus Audio Brick (ESP32/S3 + TAS58xx + W5500)
+│   └── flow3r/             # flow3r badge: port expanders, shoulder buttons, LED ring, battery, settings import
 ├── spiffs_storage/         # SPIFFS filesystem mount (stores web pages + DSP configs)
 ├── audio-resampler/        # sinc-based audio resampler (44.1→48kHz)
 └── board_utils/            # Board-level utilities
@@ -239,7 +244,14 @@ scripts/lint.sh            # Run clang-tidy on all C/H files
 scripts/lint.sh --fix      # Attempt to auto-fix clang-tidy issues
 ```
 
-**Host tests**: `tests/pcm51xx/run.py`, `tests/tas5805m_rate/run.py`, `tests/ptp_clock/run.py`, `tests/audio_eq/run.py`, `tests/rtp_resend/run.py`, `tests/bplist/run.py`, `tests/husb238a/run.py`, `tests/audio_scheduler/run.py`, `tests/tas58xx_peak/run.py` and `tests/tas58xx_bq/run.py` compile the real driver, TAS5805M filter-rate, PTP filter, EQ, resend-tracker, binary-plist, USB-PD trigger, scheduler, filter-peak and TAS58xx filter-design code with the host C compiler, using small mocks where needed, and run in CI's `format-check` job. The TAS5805M suite also uses Node.js to check the actual EQ page and driver/UI round trips. `tests/bq_page/run.py` also needs Node.js: it lifts the filter code out of `data/www/bq.html` and checks the page draws exactly what the firmware designs. There is no test framework beyond that; everything else needs testing on hardware.
+**Host tests**: `tests/pcm51xx/run.py`, `tests/tas5805m_rate/run.py`, `tests/ptp_clock/run.py`, `tests/audio_eq/run.py`, `tests/rtp_resend/run.py`, `tests/bplist/run.py`, `tests/husb238a/run.py`, `tests/audio_scheduler/run.py`, `tests/tas58xx_peak/run.py`, `tests/tas58xx_bq/run.py`, `tests/max98091/run.py`, `tests/flow3r_buttons/run.py`, `tests/flow3r_board/run.py`, `tests/flow3r_flash/run.py` and `tests/rtsp_remote/run.py` compile the real driver, TAS5805M filter-rate, PTP filter, EQ, resend-tracker, binary-plist, USB-PD trigger, scheduler, filter-peak and TAS58xx filter-design code with the host C compiler, using small mocks where needed, and run in CI's `format-check` job. The TAS5805M suite also uses Node.js to check the actual EQ page and driver/UI round trips. `tests/bq_page/run.py` also needs Node.js: it lifts the filter code out of `data/www/bq.html` and checks the page draws exactly what the firmware designs. `tests/max98091/run.py` also compiles the flow3r firmware's own codec driver (vendored in `tests/max98091/flow3r_ref/`) and checks both leave the codec in the same state. `tests/rtsp_remote/run.py` runs the AirPlay 2 event channel (remote control) against a sender played by Python with its own HKDF and ChaCha20-Poly1305; it needs libsodium via pkg-config and skips without it. `tests/round_ui/run.py` builds LVGL from `managed_components/` for the host and renders every flow3r screen to PNGs in `tests/round_ui/out/`, failing if anything is drawn outside the round panel. There is no test framework beyond that; everything else needs testing on hardware.
+
+## flow3r notes
+
+- **Never flash a bootloader or partition table to a flow3r.** The badge's recovery bootloader boots `ota_0` at 0x90000 (or recovery at 0x10000 with the right shoulder button held); `components/boards/partitions-flow3r.csv` only tells the build the app's slot. `scripts/flow3r_flash.py` checks the badge's table, backs up its flash once and writes the app alone; `upload_protocol = custom` routes `pio -t upload` through it.
+- **The codec runs left-justified** (`CONFIG_I2S_FORMAT_LEFT_JUSTIFIED`), as flow3r sets it up: its legacy I2S flags resolved to MSB framing. `components/dac_max98091` replays the flow3r init sequence; change it only with `tests/max98091/run.py` passing.
+- **PlatformIO never runs build-time custom commands**: generated sources (`www_embedded.c`, the TTF as a C array) are written at CMake configure time with `execute_process`.
+- Hardware reference: flow3r-hardware `boards/bot/bot.kicad_sch` (U6/U7 MAX7321 pin map, BQ24074 `~CHG`, `LED_POWER_EN`, `LCD_RST`).
 
 ## Documentation site
 
