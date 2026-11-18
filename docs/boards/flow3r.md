@@ -75,6 +75,32 @@ laptop and open <http://192.168.4.1> to pick a network, exactly as on any other 
 A hostname set in the flow3r settings (other than the default `flow3r`) becomes the AirPlay
 name; otherwise the badge appears as **flow3r**. Both can be changed in the web UI.
 
+## Auracast (Bluetooth LE Audio broadcasts)
+
+The badge can also play an **Auracast** broadcast: LE Audio sent to anyone nearby, such as
+a TV, a phone sharing its audio, or another flow3r or WHY2025 badge. Turn it on in the web
+UI under **Speaker → Auracast** ("Play when idle"). It then plays the strongest broadcast it
+finds, or the one picked from the list (**Find**), whenever nothing else is playing. AirPlay
+and Sendspin always win: starting a session takes the speaker over at once, and ending it
+hands it back to the broadcast. For an encrypted broadcast, enter its **Broadcast Code**.
+
+What it handles: LC3 at 8–48 kHz with 7.5 or 10 ms frames, mono, one BIS with two
+channels, or two BISes (left and right), unframed or framed, with or without encryption.
+Play/pause mutes the broadcast; volume works as for AirPlay; the screen shows its name.
+
+!!! warning "How it works, and why it may stop working"
+    The ESP32-S3's Bluetooth controller has no LE Audio support. The receiver
+    (`components/le_audio_bis`) hooks into the controller at link time and runs each BIS
+    subevent as a periodic sync of its own, in a mode that keeps the payload, steering the
+    channel and the event end by hand. It depends on the exact controller library of ESP-IDF
+    6.1.0, and the build refuses any other (it checks the library's SHA-256). It is not a
+    certified LE Audio implementation.
+
+While a broadcast plays it and Wi-Fi share the radio: the broadcast's first transmissions
+take precedence, so the web UI stays reachable but Wi-Fi throughput is lower. A known
+problem: while a stereo broadcast plays, AirPlay senders may not find the badge (it does not
+answer their mDNS queries).
+
 ## Installing
 
 ### From the flow3r firmware
@@ -160,7 +186,13 @@ python3 tests/flow3r_buttons/run.py # shoulder button gestures
 python3 tests/flow3r_board/run.py   # settings import, battery, LED gauge
 python3 tests/flow3r_flash/run.py   # the flash script, on a simulated badge
 python3 tests/round_ui/run.py       # renders every screen to tests/round_ui/out/
+python3 tests/le_audio_bis/run.py   # Auracast: BIS arithmetic, BASE, SDU reassembly
+MBEDTLS_PREFIX=... python3 tests/le_audio_crypto/run.py  # BIG encryption (needs Mbed TLS 4)
 ```
+
+`spikes/le_audio_bis` is a test firmware for the Auracast receiver alone, with a serial
+console (`scan`, `play`, `code`, `status`) that measures the decoded audio instead of playing
+it.
 
 The round UI test builds LVGL for the host and renders each screen to a PNG with the same
 fonts as the badge, failing if anything is drawn outside the circle the panel shows.

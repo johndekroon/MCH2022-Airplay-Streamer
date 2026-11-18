@@ -85,6 +85,11 @@ if(CONFIG_USB_AUDIO_SINK)
     list(APPEND SRC_FILES "audio/usb_audio_sink.c")
 endif()
 
+# Auracast (LE Audio broadcast) receiver as an output source (flow3r)
+if(CONFIG_AURACAST_SINK)
+    list(APPEND SRC_FILES "audio/auracast_sink.c")
+endif()
+
 # W5500 SPI Ethernet
 if(CONFIG_ETH_W5500_ENABLED)
     list(APPEND SRC_FILES "network/ethernet.c")
@@ -138,6 +143,7 @@ set( DEPS
     audio-resampler
     esp_eth
     spiffs_storage
+    le_audio_bis
 )
 
 # Bluetooth component only needed when A2DP is enabled

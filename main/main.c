@@ -43,6 +43,10 @@
 #include "sendspin.h"
 #endif
 
+#ifdef CONFIG_AURACAST_SINK
+#include "auracast_sink.h"
+#endif
+
 #ifdef CONFIG_DAC_TAS57XX
 #include "dac_tas57xx.h"
 #endif
@@ -251,6 +255,9 @@ static void on_usb_audio_state_changed(bool streaming) {
 // take the speaker back; see on_airplay_audio_active().  Called from the
 // WebSocket handler when the server starts or ends a stream.
 static void on_sendspin_activity(bool active) {
+#ifdef CONFIG_AURACAST_SINK
+  auracast_sink_block(AURACAST_BLOCK_SENDSPIN, active);
+#endif
   if (active) {
     ESP_LOGI(TAG, "Sendspin stream started");
     playback_control_set_source(PLAYBACK_SOURCE_SENDSPIN);
@@ -299,6 +306,35 @@ static void on_airplay_audio_active(bool active) {
   // sendspin_player_stream_end() stops the playback task on its way out.
   audio_output_start();
   playback_control_set_source(PLAYBACK_SOURCE_AIRPLAY);
+}
+#endif
+
+#if defined(CONFIG_SENDSPIN_ENABLE) || defined(CONFIG_AURACAST_SINK)
+// The receiver has one activity callback; everything that yields the output
+// to AirPlay hears it from here.
+static bool s_sendspin_running;
+
+static void on_airplay_activity(bool active) {
+#ifdef CONFIG_AURACAST_SINK
+  if (active && auracast_sink_playing()) {
+    ESP_LOGI(TAG, "AirPlay session — taking the output from Auracast");
+    // Released synchronously below, then the playback task restarts on the
+    // AirPlay receiver.
+    auracast_sink_block(AURACAST_BLOCK_AIRPLAY, true);
+    for (int i = 0; i < 50 && auracast_sink_playing(); i++) {
+      vTaskDelay(pdMS_TO_TICKS(10) ? pdMS_TO_TICKS(10) : 1);
+    }
+    audio_output_start();
+    playback_control_set_source(PLAYBACK_SOURCE_AIRPLAY);
+  } else {
+    auracast_sink_block(AURACAST_BLOCK_AIRPLAY, active);
+  }
+#endif
+#ifdef CONFIG_SENDSPIN_ENABLE
+  if (s_sendspin_running) {
+    on_airplay_audio_active(active);
+  }
+#endif
 }
 #endif
 
@@ -524,12 +560,15 @@ void app_main(void) {
     if (sendspin_err != ESP_OK) {
       ESP_LOGE(TAG, "Sendspin init failed: %s", esp_err_to_name(sendspin_err));
     } else {
-      audio_receiver_set_activity_callback(on_airplay_audio_active);
+      s_sendspin_running = true;
     }
     log_dram("sendspin");
   } else {
     ESP_LOGI(TAG, "Sendspin disabled in settings");
   }
+#endif
+#if defined(CONFIG_SENDSPIN_ENABLE) || defined(CONFIG_AURACAST_SINK)
+  audio_receiver_set_activity_callback(on_airplay_activity);
 #endif
   web_server_start(80);
   task_create_spiram(network_monitor_task, "net_mon", 4096, NULL, 5, NULL,
@@ -583,6 +622,19 @@ void app_main(void) {
     }
   }
   log_dram("bluetooth");
+#endif
+
+#ifdef CONFIG_AURACAST_SINK
+  {
+    // After AirPlay: it plays only while the output is free, and needs the
+    // output initialized even with no network.
+    esp_err_t out_err = ensure_audio_output();
+    esp_err_t au_err = out_err == ESP_OK ? auracast_sink_init() : out_err;
+    if (au_err != ESP_OK) {
+      ESP_LOGE(TAG, "Auracast init failed: %s", esp_err_to_name(au_err));
+    }
+    log_dram("auracast");
+  }
 #endif
 
   // Boot baseline: free internal DRAM once WiFi (and BT, where enabled) are

@@ -187,6 +187,10 @@ void playback_control_play_pause(void) {
     usb_hid_control_send(USB_HID_KEY_PLAY_PAUSE);
     break;
 #endif
+  case PLAYBACK_SOURCE_AURACAST:
+    // A broadcast cannot be paused from here: play/pause mutes it.
+    playback_control_set_muted(!s_muted);
+    break;
 #ifdef CONFIG_SENDSPIN_ENABLE
   case PLAYBACK_SOURCE_SENDSPIN:
     // The protocol has no toggle, so pick the command from what the server
@@ -207,6 +211,7 @@ void playback_control_volume_up(void) {
   switch (s_source) {
   case PLAYBACK_SOURCE_AIRPLAY:
   case PLAYBACK_SOURCE_SENDSPIN:
+  case PLAYBACK_SOURCE_AURACAST:
     local_adjust_volume(VOLUME_STEP_DB);
     break;
 #ifdef CONFIG_BT_A2DP_ENABLE
@@ -228,6 +233,7 @@ void playback_control_volume_down(void) {
   switch (s_source) {
   case PLAYBACK_SOURCE_AIRPLAY:
   case PLAYBACK_SOURCE_SENDSPIN:
+  case PLAYBACK_SOURCE_AURACAST:
     local_adjust_volume(-VOLUME_STEP_DB);
     break;
 #ifdef CONFIG_BT_A2DP_ENABLE
@@ -350,6 +356,7 @@ void playback_control_toggle_mute(void) {
   switch (s_source) {
   case PLAYBACK_SOURCE_AIRPLAY:
   case PLAYBACK_SOURCE_SENDSPIN:
+  case PLAYBACK_SOURCE_AURACAST:
     playback_control_set_muted(!s_muted);
     break;
 #ifdef CONFIG_BT_A2DP_ENABLE

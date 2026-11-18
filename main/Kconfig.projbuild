@@ -700,6 +700,16 @@ menu "Airplay ESP Configuration"
                 Set to -1 to disable.
     endmenu
 
+    config AURACAST_SINK
+        bool "Play Auracast (LE Audio broadcast) streams"
+        default y
+        depends on LE_AUDIO_BIS
+        help
+            Receive an LE Audio broadcast through components/le_audio_bis and
+            play it when nothing else is: AirPlay and Sendspin take the
+            output over whenever they start. Switched on per device from
+            the web UI.
+
     menu "Sendspin"
         config SENDSPIN_ENABLE
             bool "Build the Sendspin player role (experimental)"

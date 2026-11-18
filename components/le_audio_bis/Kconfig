@@ -1,0 +1,16 @@
+menu "LE Audio broadcast sink"
+
+config LE_AUDIO_BIS
+    bool "Auracast (LE Audio broadcast) receiver"
+    depends on BT_ENABLED && BT_CONTROLLER_ONLY && IDF_TARGET_ESP32S3
+    depends on BT_CTRL_RUN_IN_FLASH_ONLY
+    select ESP_TIMER_SUPPORTS_ISR_DISPATCH_METHOD
+    default n
+    help
+        Receives LE Audio broadcasts (BISes) although the ESP32-S3's BLE
+        controller has no ISO support: components/le_audio_bis hooks the
+        controller at link time and runs each BIS subevent as a periodic
+        sync of its own. Tied to ESP-IDF 6.1's libbtdm_app_flash.a; the
+        build checks that library's hash.
+
+endmenu

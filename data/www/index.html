@@ -42,6 +42,26 @@
 <div id='ss-msg' class='msg'></div></div>
 </div>
 </div>
+<div class='card' id='auracast' hidden><h2>Auracast</h2>
+<div class='form-group'><label for='au-enable'>Bluetooth broadcast (LE Audio)</label>
+<div class='row'><select id='au-enable' onchange='saveAu({enabled:this.value==="1"},this)'>
+<option value='0'>Off</option>
+<option value='1'>Play when idle</option>
+</select></div>
+<p class='hint'>Plays an Auracast broadcast whenever nothing else does. AirPlay and Sendspin take the speaker over and hand it back when they stop.</p></div>
+<div class='form-group'><label for='au-target'>Broadcast</label>
+<div class='row'><select id='au-target' onchange='saveAu({target:+this.value},this)'>
+<option value='-1'>Strongest found</option>
+</select>
+<button class='btn btn-secondary' id='au-find' onclick='findAu()'>Find</button></div></div>
+<div class='form-group'><label for='au-code'>Broadcast Code</label>
+<div class='row'><input type='password' id='au-code' maxlength='16' placeholder='For encrypted broadcasts'>
+<button class='btn btn-primary' id='au-code-btn' onclick='saveAu({code:$("au-code").value},this)'>Save</button></div>
+<p class='hint' id='au-code-hint'>Up to 16 characters. Leave empty and save to clear it.</p></div>
+<div class='kv'>
+<div><label>State</label><span id='au-state'>-</span></div>
+<div><label>Receiving</label><span id='au-rx'>-</span></div>
+</div></div>
 <div class='card' id='audio'><h2>Audio</h2>
 <div class='form-group' id='chan-group'><label for='chan-mode' id='chan-label'>Output channel</label>
 <div class='row'><select id='chan-mode' onchange='saveChannel()'>
@@ -356,6 +376,51 @@ Shell.info().then(async function(i){
     catch(e){console.warn('Could not load the Sendspin setting',e);}}
 }).catch(function(){});
 
+
+/* ---- Auracast ---- */
+var auTarget=-1;
+function auShow(d){
+  $('au-enable').value=d.enabled?'1':'0';
+  auTarget=d.target;
+  var sel=$('au-target'),have=false;
+  for(var k=0;k<sel.options.length;k++)if(+sel.options[k].value===d.target)have=true;
+  if(!have&&d.target>=0){var o=Shell.el('option','','0x'+d.target.toString(16));o.value=d.target;sel.appendChild(o);}
+  sel.value=d.target;
+  var st=d.state;
+  if(d.playing)st='playing'+(d.source.name?' "'+d.source.name+'"':'');
+  else if(d.blocked)st='paused for '+(d.blocked&1?'AirPlay':'Sendspin');
+  if(d.need_code)st+=' (encrypted: needs a Broadcast Code)';
+  if(d.bad_code)st+=' (Broadcast Code does not fit)';
+  $('au-state').textContent=st;
+  var n=d.stats,a=d.audio;
+  $('au-rx').textContent=a&&n.sdus?(a.sample_rate/1000)+' kHz, '+a.bis_received+' BIS, '+
+    (100*n.sdus/(n.sdus+n.concealed)).toFixed(1)+'% of frames, '+n.buffered_ms+' ms buffered':'-';
+  $('au-code-hint').textContent=d.has_code?'A code is set. Save an empty field to clear it.':
+    'Up to 16 characters. Leave empty and save to clear it.';
+}
+async function loadAu(){try{auShow(await Shell.get('/api/auracast'));}catch(e){}}
+async function saveAu(body,el){
+  try{var d=await Shell.post('/api/auracast',body);
+    if(!d.success)throw new Error(d.error);
+    if(body.code!=null)$('au-code').value='';
+    auShow(d);Shell.tick(el,true);}
+  catch(e){Shell.tick(el,false,e.message);loadAu();}
+}
+async function findAu(){
+  var b=$('au-find');b.disabled=true;
+  try{var d=await Shell.get('/api/auracast/sources'),sel=$('au-target');
+    while(sel.options.length>1)sel.remove(1);
+    d.sources.forEach(function(s){var o=Shell.el('option','',
+      (s.name||'(no name)')+' \u00b7 0x'+s.broadcast_id.toString(16)+' \u00b7 '+s.rssi+' dBm');
+      o.value=s.broadcast_id;sel.appendChild(o);});
+    sel.value=auTarget;Shell.tick(b,true,d.sources.length+' found');}
+  catch(e){Shell.tick(b,false,e.message);}
+  b.disabled=false;
+}
+Shell.info().then(function(i){
+  if(!i.auracast_supported)return;
+  $('auracast').hidden=false;loadAu();setInterval(loadAu,5000);
+}).catch(function(){});
 
 /* ---- device ---- */
 function uptime(s){if(s==null)return '-';var d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);

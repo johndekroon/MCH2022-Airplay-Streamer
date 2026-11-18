@@ -45,6 +45,10 @@
 #include "sendspin.h"
 #endif
 
+#ifdef CONFIG_AURACAST_SINK
+#include "auracast_sink.h"
+#endif
+
 #ifdef CONFIG_DAC_TAS58XX
 #include "dac_tas58xx.h"
 #endif
@@ -1528,6 +1532,11 @@ static esp_err_t system_info_handler(httpd_req_t *req) {
 #else
   cJSON_AddBoolToObject(info, "sendspin_supported", false);
 #endif
+#ifdef CONFIG_AURACAST_SINK
+  cJSON_AddBoolToObject(info, "auracast_supported", true);
+#else
+  cJSON_AddBoolToObject(info, "auracast_supported", false);
+#endif
 
   cJSON_AddItemToObject(json, "info", info);
   cJSON_AddBoolToObject(json, "success", true);
@@ -1555,6 +1564,8 @@ static const char *source_name(playback_source_t source) {
     return "usb";
   case PLAYBACK_SOURCE_SENDSPIN:
     return "sendspin";
+  case PLAYBACK_SOURCE_AURACAST:
+    return "auracast";
   default:
     return "";
   }
@@ -1655,6 +1666,206 @@ static esp_err_t system_restart_handler(httpd_req_t *req) {
 
   return ESP_OK;
 }
+
+#ifdef CONFIG_AURACAST_SINK
+// Auracast receiver: what it plays and how well, for the web UI and tests.
+static void add_auracast_status(cJSON *json) {
+  auracast_sink_status_t st;
+  auracast_sink_status(&st);
+  const bis_sink_status_t *k = &st.sink;
+  cJSON_AddBoolToObject(json, "enabled", st.enabled);
+  cJSON_AddBoolToObject(json, "playing", st.playing);
+  cJSON_AddNumberToObject(json, "blocked", st.blocked);
+  cJSON_AddNumberToObject(json, "target", st.target);
+  cJSON_AddBoolToObject(json, "has_code", auracast_sink_has_code());
+  cJSON_AddBoolToObject(json, "need_code", st.sink.need_code);
+  cJSON_AddBoolToObject(json, "bad_code", st.sink.bad_code);
+  cJSON_AddStringToObject(json, "state", bis_sink_state_name(k->state));
+  cJSON *src = cJSON_AddObjectToObject(json, "source");
+  cJSON_AddStringToObject(src, "name", k->source.name);
+  cJSON_AddNumberToObject(src, "broadcast_id", k->source.broadcast_id);
+  cJSON_AddNumberToObject(src, "rssi", k->source.rssi);
+  if (k->have_biginfo) {
+    cJSON *b = cJSON_AddObjectToObject(json, "big");
+    cJSON_AddNumberToObject(b, "num_bis", k->biginfo.num_bis);
+    cJSON_AddNumberToObject(b, "iso_interval_us",
+                            k->biginfo.iso_interval * 1250);
+    cJSON_AddNumberToObject(b, "nse", k->biginfo.nse);
+    cJSON_AddNumberToObject(b, "bn", k->biginfo.bn);
+    cJSON_AddNumberToObject(b, "irc", k->biginfo.irc);
+    cJSON_AddNumberToObject(b, "max_pdu", k->biginfo.max_pdu);
+    cJSON_AddBoolToObject(b, "encrypted", k->biginfo.encrypted);
+    cJSON_AddBoolToObject(b, "framed", k->biginfo.framed);
+  }
+  if (k->base.num_bis) {
+    const base_bis_t *b = &k->base.bis[0];
+    cJSON *a = cJSON_AddObjectToObject(json, "audio");
+    cJSON_AddNumberToObject(a, "sample_rate", b->sample_rate);
+    cJSON_AddNumberToObject(a, "frame_us", b->frame_us);
+    cJSON_AddNumberToObject(a, "octets", b->octets);
+    cJSON_AddNumberToObject(a, "bis_received", k->num_bis);
+    cJSON_AddNumberToObject(a, "presentation_delay_us",
+                            k->base.presentation_delay_us);
+  }
+  cJSON *n = cJSON_AddObjectToObject(json, "stats");
+  cJSON_AddNumberToObject(n, "sdus", k->sdus);
+  cJSON_AddNumberToObject(n, "concealed", k->lost);
+  cJSON_AddNumberToObject(n, "empty_pdus", k->empty);
+  cJSON_AddNumberToObject(n, "late_sdus", k->late);
+  cJSON_AddNumberToObject(n, "restarts", k->restarts);
+  cJSON_AddNumberToObject(n, "resyncs", k->resyncs);
+  cJSON_AddNumberToObject(n, "mic_failures", k->mic_failures);
+  cJSON_AddNumberToObject(n, "last_header", k->last_hdr);
+  cJSON *tr = cJSON_AddArrayToObject(n, "trace");
+  for (uint32_t i = k->trace_n > 16 ? k->trace_n - 16 : 0; i < k->trace_n;
+       i++) {
+    char t[48];
+    snprintf(t, sizeof(t), "%u:%lu:%02x/%u:%ld", k->trace[i % 16].slot,
+             (unsigned long)k->trace[i % 16].payload, k->trace[i % 16].hdr,
+             k->trace[i % 16].len, (long)k->trace[i % 16].lost);
+    cJSON_AddItemToArray(tr, cJSON_CreateString(t));
+  }
+  cJSON *lp = cJSON_AddArrayToObject(n, "last_payload");
+  cJSON *ls = cJSON_AddArrayToObject(n, "last_sdu");
+  for (int i = 0; i < k->num_bis; i++) {
+    cJSON_AddItemToArray(lp, cJSON_CreateNumber(k->last_payload[i]));
+    cJSON_AddItemToArray(ls, cJSON_CreateNumber((double)k->last_sdu[i]));
+  }
+  cJSON_AddNumberToObject(n, "decode_us_avg", k->decode_us_avg);
+  cJSON_AddNumberToObject(n, "decode_us_max", k->decode_us_max);
+  cJSON_AddNumberToObject(n, "buffered_ms", st.buffered_ms);
+  cJSON_AddNumberToObject(n, "underruns", st.underruns);
+  cJSON_AddNumberToObject(n, "drift_drops", st.drift_drops);
+  cJSON_AddNumberToObject(n, "drift_repeats", st.drift_repeats);
+  cJSON_AddNumberToObject(n, "skips", st.skips);
+  cJSON_AddNumberToObject(n, "rms", st.rms);
+  cJSON_AddNumberToObject(n, "freq_hz", st.freq_hz);
+  cJSON_AddNumberToObject(n, "rms_r", st.rms_r);
+  cJSON_AddNumberToObject(n, "freq_r_hz", st.freq_r_hz);
+  cJSON_AddNumberToObject(n, "pdu_overflow", k->ctrl.overflow);
+  cJSON_AddBoolToObject(n, "coex_dynamic_pti", k->ctrl.coex_dynamic_pti);
+  cJSON_AddNumberToObject(n, "hci_dropped", k->hci_dropped);
+  cJSON_AddNumberToObject(n, "hci_timeouts", k->hci_timeouts);
+  cJSON_AddNumberToObject(n, "hci_queued", k->hci_queued);
+  cJSON_AddNumberToObject(n, "controller_resets", k->controller_resets);
+  cJSON_AddNumberToObject(n, "busy_acts", k->ctrl.busy_acts);
+  cJSON_AddNumberToObject(n, "big_jumps", k->ctrl.big_jumps);
+  cJSON_AddNumberToObject(n, "dram_free",
+                          heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+  cJSON_AddNumberToObject(n, "dram_min",
+                          heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+  cJSON *subs = cJSON_AddArrayToObject(n, "subevents");
+  for (int i = 0; i < k->ctrl.num_subs; i++) {
+    const bis_sub_stats_t *u = &k->ctrl.sub[i];
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddNumberToObject(o, "bis", u->bis);
+    cJSON_AddNumberToObject(o, "subevent", u->subevent);
+    cJSON_AddBoolToObject(o, "active", u->active);
+    cJSON_AddNumberToObject(o, "good", u->good);
+    cJSON_AddNumberToObject(o, "bad", u->bad);
+    cJSON_AddNumberToObject(o, "timeouts", u->timeouts);
+    cJSON_AddNumberToObject(o, "dups", u->dups);
+    cJSON_AddNumberToObject(o, "preempted", u->preempted);
+    cJSON_AddNumberToObject(o, "late_max_us", u->late_max_us);
+    cJSON_AddItemToArray(subs, o);
+  }
+}
+
+static esp_err_t send_json(httpd_req_t *req, cJSON *json) {
+  char *json_str = cJSON_PrintUnformatted(json);
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
+  free(json_str);
+  cJSON_Delete(json);
+  return ESP_OK;
+}
+
+static esp_err_t auracast_get_handler(httpd_req_t *req) {
+  cJSON *json = cJSON_CreateObject();
+  add_auracast_status(json);
+  cJSON_AddBoolToObject(json, "success", true);
+  return send_json(req, json);
+}
+
+// {"enabled": bool, "target": broadcast_id or -1, "code": "text" or ""};
+// any subset.
+static esp_err_t auracast_post_handler(httpd_req_t *req) {
+  char *content = recv_body(req, 256);
+  if (!content) {
+    httpd_resp_send_500(req);
+    return ESP_FAIL;
+  }
+  cJSON *json = cJSON_Parse(content);
+  free(content);
+  if (!json) {
+    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
+    return ESP_FAIL;
+  }
+  esp_err_t err = ESP_OK;
+  const char *error = NULL;
+  cJSON *v = cJSON_GetObjectItem(json, "target");
+  if (v && cJSON_IsNumber(v)) {
+    err = auracast_sink_set_target((int32_t)v->valuedouble);
+  }
+  v = cJSON_GetObjectItem(json, "code");
+  if (err == ESP_OK && v && cJSON_IsString(v)) {
+    size_t len = strlen(v->valuestring);
+    if (len > 16) {
+      error = "Broadcast_Code is at most 16 bytes";
+    } else {
+      err = auracast_sink_set_code((const uint8_t *)v->valuestring, len);
+    }
+  }
+  cJSON *c = cJSON_GetObjectItem(json, "copies");
+  cJSON *k = cJSON_GetObjectItem(json, "pa_skip");
+  if (cJSON_IsNumber(c) || cJSON_IsNumber(k)) {
+    // Experiment knobs, not saved; they apply at the next start.
+    bis_sink_set_tuning(cJSON_IsNumber(c) ? (uint8_t)c->valuedouble : 0,
+                        cJSON_IsNumber(k) ? (uint16_t)k->valuedouble : 0);
+  }
+  v = cJSON_GetObjectItem(json, "enabled");
+  if (err == ESP_OK && !error && v && cJSON_IsBool(v)) {
+    err = auracast_sink_set_enabled(cJSON_IsTrue(v));
+  }
+  cJSON_Delete(json);
+  cJSON *response = cJSON_CreateObject();
+  if (!error && err != ESP_OK) {
+    error = esp_err_to_name(err);
+  }
+  cJSON_AddBoolToObject(response, "success", error == NULL);
+  if (error) {
+    cJSON_AddStringToObject(response, "error", error);
+  }
+  add_auracast_status(response);
+  return send_json(req, response);
+}
+
+// Broadcasts seen lately. Scans first (a few seconds) if nothing plays.
+static esp_err_t auracast_sources_handler(httpd_req_t *req) {
+  if (!auracast_sink_playing()) {
+    auracast_sink_scan();
+    vTaskDelay(pdMS_TO_TICKS(3000));
+  }
+  bis_sink_source_t src[16];
+  int n = bis_sink_sources(src, 16);
+  cJSON *json = cJSON_CreateObject();
+  cJSON *arr = cJSON_AddArrayToObject(json, "sources");
+  for (int i = 0; i < n; i++) {
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "name", src[i].name);
+    cJSON_AddNumberToObject(o, "broadcast_id", src[i].broadcast_id);
+    cJSON_AddNumberToObject(o, "rssi", src[i].rssi);
+    char addr[18];
+    snprintf(addr, sizeof(addr), "%02x:%02x:%02x:%02x:%02x:%02x",
+             src[i].addr[5], src[i].addr[4], src[i].addr[3], src[i].addr[2],
+             src[i].addr[1], src[i].addr[0]);
+    cJSON_AddStringToObject(o, "address", addr);
+    cJSON_AddItemToArray(arr, o);
+  }
+  cJSON_AddBoolToObject(json, "success", true);
+  return send_json(req, json);
+}
+#endif
 
 #ifdef CONFIG_SENDSPIN_ENABLE
 static esp_err_t sendspin_mode_get_handler(httpd_req_t *req) {
@@ -3292,7 +3503,9 @@ esp_err_t web_server_start(uint16_t port) {
 
   httpd_config_t config = HTTPD_DEFAULT_CONFIG();
   config.server_port = port;
-#ifdef CONFIG_BT_ENABLED
+#if defined(CONFIG_BT_ENABLED) && !defined(CONFIG_LE_AUDIO_BIS)
+  // Bluedroid (A2DP on the ESP32) leaves fewer lwIP sockets; the bare BLE
+  // controller the Auracast receiver uses costs none.
   config.max_open_sockets = 2;   // BT: tighter socket budget (LWIP 12)
   config.send_wait_timeout = 10; // BT/WiFi coexistence slows TCP drain
 #else
@@ -3312,6 +3525,9 @@ esp_err_t web_server_start(uint16_t port) {
   // exists, so it permanently occupies a slot that the web UI would otherwise
   // reuse.  Without this, opening the config page evicts the audio session.
   config.max_open_sockets += 2;
+#endif
+#ifdef CONFIG_AURACAST_SINK
+  config.max_uri_handlers += 3; // auracast get/post + sources
 #endif
 #ifdef DAC_HAS_SUB_OFFSET
   config.max_uri_handlers += 2; // sub level get/post
@@ -3550,6 +3766,21 @@ esp_err_t web_server_start(uint16_t port) {
       .method = HTTP_POST,
       .handler = sendspin_reset_identity_handler};
   register_uri(&sendspin_reset_identity_uri);
+#endif
+
+#ifdef CONFIG_AURACAST_SINK
+  httpd_uri_t auracast_get_uri = {.uri = "/api/auracast",
+                                  .method = HTTP_GET,
+                                  .handler = auracast_get_handler};
+  register_uri(&auracast_get_uri);
+  httpd_uri_t auracast_post_uri = {.uri = "/api/auracast",
+                                   .method = HTTP_POST,
+                                   .handler = auracast_post_handler};
+  register_uri(&auracast_post_uri);
+  httpd_uri_t auracast_sources_uri = {.uri = "/api/auracast/sources",
+                                      .method = HTTP_GET,
+                                      .handler = auracast_sources_handler};
+  register_uri(&auracast_sources_uri);
 #endif
 
   // File management API

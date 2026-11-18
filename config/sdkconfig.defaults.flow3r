@@ -72,3 +72,20 @@ CONFIG_LV_TINY_TTF_CACHE_GLYPH_CNT=256
 CONFIG_LV_USE_ARC=y
 CONFIG_LV_USE_LABEL=y
 CONFIG_LV_USE_THEME_DEFAULT=y
+
+# Auracast (LE Audio broadcast) receiver, components/le_audio_bis: the bare
+# BLE controller over VHCI, run from flash so its functions are relocatable
+# symbols the receiver's link-time hooks can redirect. That code must keep
+# running while flash is written (an NVS save): with the cache off, a BIS
+# event outlives its slot and the controller stops on a scheduling assert.
+# The badge's GD25Q128 (0xC84018) can suspend an erase or a write for a read,
+# and the flow3r recovery bootloader is new enough for it.
+CONFIG_BT_ENABLED=y
+CONFIG_BT_CONTROLLER_ONLY=y
+CONFIG_BT_CTRL_HCI_MODE_VHCI=y
+CONFIG_BT_CTRL_BLE_SCAN=y
+CONFIG_BT_CTRL_BLE_MAX_ACT=10
+CONFIG_BT_CTRL_RUN_IN_FLASH_ONLY=y
+CONFIG_SPI_FLASH_AUTO_SUSPEND=y
+CONFIG_LE_AUDIO_BIS=y
+CONFIG_AURACAST_SINK=y
