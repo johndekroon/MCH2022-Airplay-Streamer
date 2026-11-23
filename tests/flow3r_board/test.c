@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // The flow3r board's pure pieces: reading the badge firmware's settings.json,
-// the battery curve and the LED volume gauge.
+// the battery curve, the LED volume gauge and the pickup detector.
 
 #include "flow3r_battery.h"
 #include "flow3r_leds.h"
+#include "flow3r_motion.h"
 #include "flow3r_settings.h"
 
 #include <assert.h>
@@ -130,11 +131,71 @@ static void test_led_gauge(void) {
   printf("  LED gauge: fills from the bottom, symmetric, 0 and 100 exact\n");
 }
 
+// Samples at 20 Hz, as the board takes them.
+static int feed(flow3r_motion_t *m, int16_t x, int16_t y, int16_t z,
+                uint32_t ms) {
+  int pickups = 0;
+  for (uint32_t t = 0; t < ms; t += 50) {
+    int16_t mg[3] = {x, y, z};
+    // A few mg of sensor noise.
+    mg[(t / 50) % 3] += (int16_t)((t / 50) % 2 ? 6 : -6);
+    pickups += flow3r_motion_update(m, mg, 50);
+  }
+  return pickups;
+}
+
+static void test_motion(void) {
+  flow3r_motion_t m;
+
+  // Lying flat, then lifted and turned upright: one pickup.
+  flow3r_motion_init(&m);
+  assert(feed(&m, 0, 0, 1000, 5000) == 0);
+  assert(feed(&m, 0, 700, 700, 300) == 1);
+  assert(feed(&m, 0, 1000, 0, 1000) == 0); // still moving: no second one
+
+  // A jolt of a third of a g on a still badge counts too.
+  flow3r_motion_init(&m);
+  assert(feed(&m, 0, 0, 1000, 4000) == 0);
+  assert(feed(&m, 300, 0, 1000, 100) == 1);
+
+  // Moved before it had been still long enough: nothing.
+  flow3r_motion_init(&m);
+  assert(feed(&m, 0, 0, 1000, 2000) == 0);
+  assert(feed(&m, 0, 700, 700, 300) == 0);
+
+  // Worn: always swinging a little more than "still", never a pickup.
+  flow3r_motion_init(&m);
+  int pickups = 0;
+  for (int i = 0; i < 400; i++) {
+    int16_t swing = (int16_t)(i % 8 < 4 ? 80 : -80);
+    pickups += feed(&m, swing, 950, 200, 50);
+    if (i % 50 == 49) {
+      pickups += feed(&m, 300, 700, 400, 100); // a step or a turn
+    }
+  }
+  assert(pickups == 0);
+
+  // Settles again after a pickup, then a second one is seen.
+  flow3r_motion_init(&m);
+  assert(feed(&m, 0, 0, 1000, 4000) == 0);
+  assert(feed(&m, 0, 700, 700, 100) == 1);
+  assert(feed(&m, 0, 1000, 0, 5000) == 0);
+  assert(feed(&m, 0, 0, 1000, 200) == 1);
+
+  // Lying still on its face, with the table bumped lightly: no pickup.
+  flow3r_motion_init(&m);
+  assert(feed(&m, 0, 0, -1000, 4000) == 0);
+  assert(feed(&m, 30, 0, -1030, 100) == 0);
+  assert(feed(&m, 0, 0, -1000, 4000) == 0);
+  printf("  motion: pickup after lying still, not while worn or bumped\n");
+}
+
 int main(void) {
   printf("flow3r board host tests\n");
   test_settings();
   test_battery();
   test_led_gauge();
+  test_motion();
   printf("flow3r board host tests passed\n");
   return 0;
 }

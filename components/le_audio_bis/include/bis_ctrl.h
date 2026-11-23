@@ -83,6 +83,9 @@ bool bis_ctrl_healthy(void);
 // (default). Without it Wi-Fi takes most of them; with it, Wi-Fi cannot
 // scan or associate while two BISes run, so it is for a connected Wi-Fi.
 void bis_ctrl_set_high_priority(bool high);
+// Experiment: with two BISes, give the repetitions that priority too (off by
+// default; one BIS always has it). Applies from the next event, not saved.
+void bis_ctrl_set_repeats_high(bool high);
 bool bis_ctrl_started(void);
 
 // Next received PDU, oldest first; false if none.

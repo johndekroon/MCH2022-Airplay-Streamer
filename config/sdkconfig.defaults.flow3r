@@ -89,3 +89,10 @@ CONFIG_BT_CTRL_RUN_IN_FLASH_ONLY=y
 CONFIG_SPI_FLASH_AUTO_SUSPEND=y
 CONFIG_LE_AUDIO_BIS=y
 CONFIG_AURACAST_SINK=y
+
+# mDNS above the display (LVGL 4, display 3), which share its core. At the
+# default priority 1 it starved while a stream started, its 16-slot action
+# queue filled with received packets, and the "interface back up" event of a
+# Wi-Fi reconnect was dropped: the badge stayed off AirPlay's device list
+# until restarted.
+CONFIG_MDNS_TASK_PRIORITY=5

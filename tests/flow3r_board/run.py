@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Run the flow3r board's settings parser, battery curve and LED gauge.
+"""Run the flow3r board's settings parser, battery curve, LED gauge and
+pickup detector.
 
 Needs cJSON from managed_components/ (fetched by any firmware build); without
 it the settings tests are skipped. Requires Python 3 and a C compiler.
@@ -41,6 +42,7 @@ with tempfile.TemporaryDirectory(prefix="flow3r-board-tests-") as temporary:
             str(BOARD / "flow3r_settings.c"),
             str(BOARD / "flow3r_battery.c"),
             str(BOARD / "flow3r_leds_pattern.c"),
+            str(BOARD / "flow3r_motion.c"),
             str(cjson),
             "-lm", "-o", str(binary),
         ],

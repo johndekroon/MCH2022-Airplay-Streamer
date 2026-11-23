@@ -182,6 +182,11 @@ if(CONFIG_WEB_UI_EMBEDDED)
     target_sources(${COMPONENT_LIB} PRIVATE "${www_c}")
 endif()
 
+# Counts what the mDNS component queues and drops (mdns_airplay_diag()): it
+# drops silently when its action queue is full.
+target_link_libraries(${COMPONENT_LIB} INTERFACE
+                      "-Wl,--wrap=mdns_priv_queue_action")
+
 # Enable function wrapping for abort() to intercept panics and mute GPIO
 if(CONFIG_BOARD_SQUEEZEAMP_COMMON)
     target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=abort")

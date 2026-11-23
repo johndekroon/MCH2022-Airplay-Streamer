@@ -163,6 +163,7 @@ static volatile uint32_t s_ring_head, s_ring_tail;
 
 static bis_ctrl_stats_t s_stats;
 static volatile bool s_high_priority = true;
+static volatile bool s_repeats_high;
 
 static volatile uint16_t *em16(uint16_t offset) {
   return (volatile uint16_t *)r_emi_get_mem_addr_by_offset(offset);
@@ -603,7 +604,8 @@ void __wrap_r_sch_prog_push(sch_prog_params_t *p) {
     *em16(EM_CS + s->act * CS_SIZE + CS_HOPCNTL) = ch;
     // Keep the searching priority: a BIS event that loses the radio to
     // Wi-Fi is an audio frame gone, unlike a missed periodic report.
-    if (s_high_priority && (s->subevent < s_bn || s_cfg.num_bis == 1)) {
+    if (s_high_priority &&
+        (s->subevent < s_bn || s_cfg.num_bis == 1 || s_repeats_high)) {
       // One BIS: all of it (two short events per interval leave Wi-Fi room).
       // Two: first transmissions only, the repetitions are a backup and
       // leave Wi-Fi its beacons.
@@ -720,6 +722,10 @@ void bis_ctrl_stop(void) {
 
 void bis_ctrl_set_high_priority(bool high) {
   s_high_priority = high;
+}
+
+void bis_ctrl_set_repeats_high(bool high) {
+  s_repeats_high = high;
 }
 
 bool bis_ctrl_take_stuck(void) {

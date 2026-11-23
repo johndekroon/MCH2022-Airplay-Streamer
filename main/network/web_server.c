@@ -20,9 +20,8 @@
 #include "esp_wifi.h"
 
 #include "playback_control.h"
-#ifdef CONFIG_BOARD_TEST_HOOKS
 #include "board_common.h"
-#endif
+#include "mdns_airplay.h"
 #include "settings.h"
 #include "led.h"
 #include "wifi.h"
@@ -47,6 +46,7 @@
 
 #ifdef CONFIG_AURACAST_SINK
 #include "auracast_sink.h"
+#include "bis_ctrl.h"
 #endif
 
 #ifdef CONFIG_DAC_TAS58XX
@@ -1447,6 +1447,21 @@ static esp_err_t system_info_handler(httpd_req_t *req) {
       info, "internal_largest",
       heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
 
+  mdns_airplay_diag_t md;
+  mdns_airplay_diag(&md);
+  cJSON *mj = cJSON_AddObjectToObject(info, "mdns");
+  cJSON_AddNumberToObject(mj, "rx", md.queued[0]);
+  cJSON_AddNumberToObject(mj, "rx_dropped", md.dropped[0]);
+  cJSON_AddNumberToObject(mj, "tx", md.queued[1]);
+  cJSON_AddNumberToObject(mj, "tx_dropped", md.dropped[1]);
+  cJSON_AddNumberToObject(mj, "events", md.queued[2]);
+  cJSON_AddNumberToObject(mj, "events_dropped", md.dropped[2]);
+  cJSON_AddNumberToObject(mj, "other_dropped", md.other_dropped);
+  cJSON_AddNumberToObject(mj, "task_state", md.task_state);
+  cJSON_AddNumberToObject(mj, "stack_free", md.stack_free);
+  cJSON_AddBoolToObject(mj, "sta_ready", md.sta_ready);
+  cJSON_AddBoolToObject(mj, "sta_off", md.sta_off);
+
   // WiFi link diagnostics (only meaningful when associated as STA)
   if (wifi_connected) {
     wifi_ap_record_t ap;
@@ -1616,6 +1631,14 @@ static esp_err_t status_handler(httpd_req_t *req) {
   cJSON_AddNumberToObject(json, "volume_min", VOLUME_UI_MIN_DB);
   cJSON_AddNumberToObject(json, "volume_max", VOLUME_UI_MAX_DB);
   cJSON_AddBoolToObject(json, "muted", playback_control_is_muted());
+
+  int battery_percent = 0;
+  bool charging = false;
+  if (board_battery_read(&battery_percent, &charging)) {
+    cJSON *battery = cJSON_AddObjectToObject(json, "battery");
+    cJSON_AddNumberToObject(battery, "percent", battery_percent);
+    cJSON_AddBoolToObject(battery, "charging", charging);
+  }
 
   cJSON *restart = cJSON_AddArrayToObject(json, "restart");
   if (s_boot_name[0] && strcmp(name, s_boot_name) != 0) {
@@ -1822,6 +1845,10 @@ static esp_err_t auracast_post_handler(httpd_req_t *req) {
     // Experiment knobs, not saved; they apply at the next start.
     bis_sink_set_tuning(cJSON_IsNumber(c) ? (uint8_t)c->valuedouble : 0,
                         cJSON_IsNumber(k) ? (uint16_t)k->valuedouble : 0);
+  }
+  v = cJSON_GetObjectItem(json, "repeats_high");
+  if (cJSON_IsBool(v)) {
+    bis_ctrl_set_repeats_high(cJSON_IsTrue(v));
   }
   v = cJSON_GetObjectItem(json, "enabled");
   if (err == ESP_OK && !error && v && cJSON_IsBool(v)) {

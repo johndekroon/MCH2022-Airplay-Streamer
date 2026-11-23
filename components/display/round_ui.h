@@ -51,6 +51,10 @@ typedef struct {
   int volume_percent;
   bool muted;
   bool headphones;
+
+  // Battery
+  bool has_battery;
+  int battery_percent;
   bool charging;
 
   const char *version;

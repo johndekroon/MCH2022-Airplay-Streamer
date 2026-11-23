@@ -26,10 +26,15 @@ on the badge stay where they are, and the flow3r firmware can be put back at any
 
 - **Wi-Fi setup**: until the badge knows a network, it says which access point to join and
   where to go. While it connects, it shows the network it is trying.
-- **Ready**: the badge's AirPlay name and IP address. After two minutes of nothing the
-  screen goes dark; any button, a connection or a volume change lights it again.
+- **Ready**: the badge's AirPlay name, its battery level and its IP address. After two
+  minutes of nothing the screen goes dark; any button, a connection, a volume change or
+  picking the badge up after it lay still for a few seconds lights it again. A screen
+  switched off by hand stays off until you switch it on.
 - **Now playing**: title, artist and album (accented and Cyrillic titles included), the
-  time, and the track progress as a ring around the edge. Long titles scroll.
+  time, and the track progress as a ring around the edge. Long titles scroll. The bottom
+  line has the volume and the battery level (red at 15 % and below, a bolt while it
+  charges); the information page (hold the app button) has it too, as does the status
+  strip of the web UI.
 - **Volume**: a gauge over everything when the volume or mute changes, from the badge or
   from the phone. The LED ring fills up to the same level, then fades out.
 
@@ -45,7 +50,7 @@ here too.
 | **Left** (app) | previous track | next track | play/pause | information page |
 
 Volume steps repeat while held. The information page shows the network, signal strength,
-IP address, output and firmware version; hold the left button again to close it (it also
+IP address, output, battery and firmware version; hold the left button again to close it (it also
 closes itself after 20 seconds).
 
 !!! note "Skipping tracks from AirPlay 2"
@@ -156,7 +161,7 @@ The flow3r firmware finds its files and settings as it left them.
 
 | Function | Where |
 | --- | --- |
-| I2C (codec 0x10, port expanders 0x6E/0x6D) | SDA 2, SCL 1 |
+| I2C (codec 0x10, port expanders 0x6E/0x6D, BMI270 0x68) | SDA 2, SCL 1 |
 | I2S to MAX98091 | MCLK 18, BCLK 10, LRCK 11, DOUT 12 |
 | Display (SPI) | CLK 41, MOSI 42, CS 40, DC 38, backlight PWM 46 |
 | Display reset, LED supply, charger status | port expander 0x6D |
@@ -183,7 +188,7 @@ partition to hold it.
 pio run -e flow3r
 python3 tests/max98091/run.py       # codec setup, checked against the flow3r driver
 python3 tests/flow3r_buttons/run.py # shoulder button gestures
-python3 tests/flow3r_board/run.py   # settings import, battery, LED gauge
+python3 tests/flow3r_board/run.py   # settings import, battery, LED gauge, pickup
 python3 tests/flow3r_flash/run.py   # the flash script, on a simulated badge
 python3 tests/round_ui/run.py       # renders every screen to tests/round_ui/out/
 python3 tests/le_audio_bis/run.py   # Auracast: BIS arithmetic, BASE, SDU reassembly

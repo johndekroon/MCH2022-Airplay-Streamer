@@ -27,6 +27,8 @@ static EventGroupHandle_t s_wifi_event_group;
 
 // Re-enable AP after this many consecutive failures
 #define AP_REENABLE_THRESHOLD 5
+// An attempt that never reports back is tried again after this long
+#define ATTEMPT_TIMEOUT_S 60
 // lwIP DHCP hostnames are limited to 31 characters plus the trailing NUL.
 #define DHCP_HOSTNAME_MAX_LEN 31
 
@@ -64,8 +66,17 @@ void wifi_set_hostname(const char *device_name) {
   }
 }
 
+// Retries run off the disconnect event, so an attempt that never produces one
+// (a best-AP scan that timed out, a connect the driver turned down) would end
+// them for good. The retry timer doubles as a watchdog on each attempt.
+static void watch_attempt(void) {
+  esp_timer_stop(s_retry_timer);
+  esp_timer_start_once(s_retry_timer, (uint64_t)ATTEMPT_TIMEOUT_S * 1000000);
+}
+
 // Reconnect to the locked AP, or scan again when that AP refused us.
 static void reconnect(void) {
+  watch_attempt();
   if (s_rejected_set) {
     xTaskCreate(scan_and_connect_task, "wifi_scan", 4096, NULL, 3, NULL);
   } else {
@@ -92,6 +103,7 @@ static void schedule_retry(void) {
     }
   }
   ESP_LOGI(TAG, "Scheduling retry in %d seconds", delay_s);
+  esp_timer_stop(s_retry_timer);
   esp_timer_start_once(s_retry_timer, (uint64_t)delay_s * 1000000);
 }
 
@@ -112,6 +124,7 @@ static void event_handler(void *arg, esp_event_base_t event_base,
   if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_START) {
     // Defer scan+connect to a separate task — the blocking scan uses too
     // much stack to run inside the sys_evt event loop (2–4 KB).
+    watch_attempt();
     xTaskCreate(scan_and_connect_task, "wifi_scan", 4096, NULL, 3, NULL);
   } else if (event_base == WIFI_EVENT &&
              event_id == WIFI_EVENT_STA_DISCONNECTED) {
@@ -150,6 +163,7 @@ static void event_handler(void *arg, esp_event_base_t event_base,
     ESP_LOGI(TAG, "Got IP: " IPSTR, IP2STR(&event->ip_info.ip));
     s_retry_num = 0;
     s_sta_connected = true;
+    esp_timer_stop(s_retry_timer);
     xEventGroupSetBits(s_wifi_event_group, WIFI_CONNECTED_BIT);
 
     // Disable AP mode when STA connects
@@ -174,7 +188,10 @@ static void scan_and_connect_task(void *arg) {
     memcpy(ssid, cfg.sta.ssid, sizeof(cfg.sta.ssid));
     wifi_select_best_ap(ssid);
   }
-  esp_wifi_connect();
+  esp_err_t err = esp_wifi_connect();
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "Connect failed: %s", esp_err_to_name(err));
+  }
   vTaskDelete(NULL);
 }
 
@@ -193,6 +210,8 @@ static void wifi_select_best_ap(const char *ssid) {
   esp_err_t err = esp_wifi_scan_start(&scan_config, true);
   if (err != ESP_OK) {
     ESP_LOGW(TAG, "Best-AP scan failed: %s", esp_err_to_name(err));
+    // A timed-out scan keeps running and blocks the connect.
+    esp_wifi_scan_stop();
     return;
   }
 

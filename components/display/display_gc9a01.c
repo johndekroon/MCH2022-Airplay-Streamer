@@ -13,7 +13,8 @@
  *
  * Screen power: the backlight goes off after CONFIG_DISPLAY_BLANK_TIMEOUT_MS
  * on the idle "Ready" screen and comes back on any button, connection or
- * volume change; holding the OS button switches it off and on by hand.
+ * volume change, and when the badge is picked up after lying still; holding
+ * the OS button switches it off and on by hand.
  */
 
 #include "display.h"
@@ -443,8 +444,7 @@ static void fill_state(round_ui_state_t *st, const network_t *net) {
   st->muted = playback_control_is_muted();
   st->volume_percent = playback_control_get_level_percent();
   st->headphones = board_headphones_active();
-  int battery = 0;
-  board_battery_read(&battery, &st->charging);
+  st->has_battery = board_battery_read(&st->battery_percent, &st->charging);
   st->version = esp_app_get_description()->version;
 }
 

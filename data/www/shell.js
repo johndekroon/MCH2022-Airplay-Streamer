@@ -36,6 +36,7 @@ var CSS=
 '.sh-vol .sh-vl{color:#888}'+
 '.sh-vol .sh-vv{min-width:58px;text-align:right;color:#fff}'+
 '.sh-vol[hidden]{display:none}'+
+'.sh-bat{white-space:nowrap}.sh-bat.low{color:#f85149}.sh-bat[hidden]{display:none}'+
 '.sh-banner{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;'+
   'padding:10px 14px;margin-bottom:16px;border-radius:12px;'+
   'background:rgba(233,69,96,0.14);border:1px solid rgba(233,69,96,0.6);'+
@@ -188,8 +189,10 @@ var volRange=el('input');volRange.type='range';volRange.step='0.5';
 var volVal=el('span','sh-vv','');
 vol.appendChild(volRange);vol.appendChild(volVal);
 vol.hidden=true;
+var bat=el('span','sh-bat');
+bat.hidden=true;
 strip.appendChild(net);strip.appendChild(play);
-strip.appendChild(vol);
+strip.appendChild(bat);strip.appendChild(vol);
 
 var banner=el('div','sh-banner');
 banner.hidden=true;
@@ -284,6 +287,13 @@ function render(s){
   if(typeof s.volume_db==='number'){
     volume.db=s.volume_db;volume.min=s.volume_min;volume.max=s.volume_max;
     volume.muted=!!s.muted;vol.hidden=false;showVolume();
+  }
+
+  bat.hidden=!s.battery;
+  if(s.battery){
+    bat.textContent='Battery '+s.battery.percent+'%'+
+      (s.battery.charging?' · charging':'');
+    bat.className='sh-bat'+(!s.battery.charging&&s.battery.percent<=15?' low':'');
   }
 
   var r=s.restart||[];

@@ -20,7 +20,9 @@
 #include "display.h"
 #include "flow3r_battery.h"
 #include "flow3r_buttons.h"
+#include "flow3r_imu.h"
 #include "flow3r_leds.h"
+#include "flow3r_motion.h"
 #include "flow3r_settings.h"
 #include "playback_control.h"
 #include "playback_events.h"
@@ -49,6 +51,7 @@ static const char TAG[] = "flow3r";
 #define PORTEXP_ALL_RELEASE 0xFF
 #define BATTERY_PERIOD_MS   10000
 #define BATTERY_ADC_CHANNEL ADC_CHANNEL_8 // GPIO9
+#define MOTION_PERIOD_MS    50
 
 static bool s_initialized = false;
 static i2c_master_bus_handle_t s_i2c_bus = NULL;
@@ -68,6 +71,7 @@ static bool s_has_battery = false;
 static volatile int s_battery_percent = -1;
 static adc_oneshot_unit_handle_t s_adc = NULL;
 static adc_cali_handle_t s_adc_cali = NULL;
+static bool s_has_imu = false;
 
 // ============================================================================
 // Port expanders
@@ -312,6 +316,23 @@ static void battery_sample(void) {
   s_battery_percent = flow3r_battery_percent(volts);
 }
 
+// ============================================================================
+// Motion
+// ============================================================================
+
+// Picking the badge up wakes the screen if it went dark on its own; one that
+// was switched off by hand stays off.
+static void motion_sample(flow3r_motion_t *motion) {
+  int16_t mg[3];
+  if (flow3r_imu_read(mg) != ESP_OK) {
+    return;
+  }
+  if (flow3r_motion_update(motion, mg, MOTION_PERIOD_MS)) {
+    ESP_LOGI(TAG, "Picked up");
+    display_hint(DISPLAY_HINT_ACTIVITY);
+  }
+}
+
 static void input_task(void *arg) {
   (void)arg;
   flow3r_buttons_t buttons;
@@ -319,6 +340,9 @@ static void input_task(void *arg) {
   TickType_t last_wake = xTaskGetTickCount();
   uint32_t since_jack_ms = 0;
   uint32_t since_battery_ms = 0;
+  uint32_t since_motion_ms = 0;
+  flow3r_motion_t motion;
+  flow3r_motion_init(&motion);
   battery_sample();
 
   while (true) {
@@ -348,6 +372,11 @@ static void input_task(void *arg) {
     if (since_battery_ms >= BATTERY_PERIOD_MS) {
       since_battery_ms = 0;
       battery_sample();
+    }
+    since_motion_ms += INPUT_PERIOD_MS;
+    if (s_has_imu && since_motion_ms >= MOTION_PERIOD_MS) {
+      since_motion_ms = 0;
+      motion_sample(&motion);
     }
     flow3r_leds_tick();
   }
@@ -501,6 +530,7 @@ esp_err_t iot_board_init(void) {
   } else {
     lcd_reset();
   }
+  s_has_imu = flow3r_imu_init(s_i2c_bus) == ESP_OK;
   flow3r_leds_init(io_err == ESP_OK ? led_power : NULL);
 
   dac_register(&dac_max98091_ops);

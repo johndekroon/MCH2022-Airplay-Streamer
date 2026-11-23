@@ -4,6 +4,9 @@
 #include "esp_app_desc.h"
 #include "esp_log.h"
 #include "esp_mac.h"
+#include "esp_netif.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "mdns.h"
 #include <stdio.h>
 #include <string.h>
@@ -16,6 +19,8 @@
 #include "settings.h"
 
 static const char *TAG = "mdns_airplay";
+
+static bool s_started;
 
 // Longest single DNS label (RFC 1035). The mDNS component caps names at
 // MDNS_NAME_MAX_LEN, which is never smaller than this.
@@ -194,4 +199,74 @@ void mdns_airplay_init(void) {
   }
   ESP_LOGI(TAG, "_raop._tcp advertised on port %d (AirPlay %s)",
            airplay_rtsp_port(), airplay_v1 ? "1" : "2");
+  s_started = true;
+}
+
+void mdns_airplay_refresh(void) {
+  if (!s_started) {
+    return;
+  }
+  static const char *const keys[] = {"WIFI_STA_DEF", "ETH_DEF"};
+  for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+    esp_netif_t *netif = esp_netif_get_handle_from_ifkey(keys[i]);
+    if (netif == NULL || !esp_netif_is_netif_up(netif)) {
+      continue;
+    }
+    esp_err_t err = mdns_netif_action(netif, MDNS_EVENT_ENABLE_IP4 |
+                                                 MDNS_EVENT_ANNOUNCE_IP4);
+    if (err != ESP_OK) {
+      ESP_LOGW(TAG, "mDNS refresh on %s: %s", keys[i], esp_err_to_name(err));
+    }
+  }
+}
+
+// The mDNS component's private interface, for the diagnostics only. An action
+// starts with its type: 0 system event, 8 send, 9 receive
+// (mdns_action_type_t in its private_include/mdns_private.h).
+enum { ACT_SYSTEM_EVENT = 0, ACT_TX_HANDLE = 8, ACT_RX_HANDLE = 9 };
+bool __real_mdns_priv_queue_action(void *action);
+esp_netif_t *mdns_priv_get_esp_netif(int tcpip_if);
+bool mdns_priv_if_ready(int tcpip_if, int ip_protocol);
+bool mdns_priv_pcb_is_off(int tcpip_if, int ip_protocol);
+
+static mdns_airplay_diag_t s_diag;
+
+bool __wrap_mdns_priv_queue_action(void *action) {
+  int type = *(const int *)action;
+  bool ok = __real_mdns_priv_queue_action(action);
+  int i = type == ACT_RX_HANDLE      ? 0
+          : type == ACT_TX_HANDLE    ? 1
+          : type == ACT_SYSTEM_EVENT ? 2
+                                     : -1;
+  if (i < 0) {
+    if (!ok) {
+      s_diag.other_dropped++;
+    }
+  } else if (ok) {
+    s_diag.queued[i]++;
+  } else {
+    s_diag.dropped[i]++;
+  }
+  return ok;
+}
+
+void mdns_airplay_diag(mdns_airplay_diag_t *out) {
+  *out = s_diag;
+  out->task_state = -1;
+  TaskHandle_t task = xTaskGetHandle("mdns");
+  if (task != NULL) {
+    out->task_state = (int)eTaskGetState(task);
+    out->stack_free = uxTaskGetStackHighWaterMark(task);
+  }
+  out->sta_ready = false;
+  out->sta_off = true;
+  esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+  for (int i = 0; s_started && sta != NULL && i < CONFIG_MDNS_MAX_INTERFACES;
+       i++) {
+    if (mdns_priv_get_esp_netif(i) == sta) {
+      out->sta_ready = mdns_priv_if_ready(i, 0);
+      out->sta_off = mdns_priv_pcb_is_off(i, 0);
+      break;
+    }
+  }
 }

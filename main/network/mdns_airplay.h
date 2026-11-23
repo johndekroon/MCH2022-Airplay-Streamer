@@ -3,6 +3,9 @@
 
 #pragma once
 
+#include <stdbool.h>
+#include <stdint.h>
+
 /**
  * Initialize mDNS and advertise AirPlay 2 services
  *
@@ -13,3 +16,26 @@
  * With all required TXT records for iOS to recognize the device
  */
 void mdns_airplay_init(void);
+
+/**
+ * Bring the responder up again on the interfaces that have an address and
+ * announce. For a reconnect: the mDNS component does this itself from the
+ * IP event, but drops the request when its queue is full. Restarts probing
+ * when the interface was already up, which is harmless.
+ */
+void mdns_airplay_refresh(void);
+
+typedef struct {
+  uint32_t queued[3];  ///< accepted: received packets, sends, system events
+  uint32_t dropped[3]; ///< the same, dropped on a full queue
+  uint32_t other_dropped;
+  int task_state;      ///< eTaskState of the "mdns" task, -1 when not found
+  uint32_t stack_free; ///< its stack high-water mark, bytes
+  bool sta_ready;      ///< the Wi-Fi interface has an IPv4 pcb
+  bool sta_off;        ///< and its responder state is off
+} mdns_airplay_diag_t;
+
+/**
+ * What the mDNS component is doing, for /api/system/info.
+ */
+void mdns_airplay_diag(mdns_airplay_diag_t *out);

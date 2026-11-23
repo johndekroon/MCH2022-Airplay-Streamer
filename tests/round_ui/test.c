@@ -152,6 +152,8 @@ static round_ui_state_t base_state(void) {
   snprintf(st.ip, sizeof(st.ip), "192.168.1.42");
   st.rssi = -58;
   st.volume_percent = 45;
+  st.has_battery = true;
+  st.battery_percent = 76;
   st.version = "1.4.0-flow3r";
   return st;
 }
@@ -303,6 +305,27 @@ int main(int argc, char **argv) {
 
   // Every overlay has closed: the screen is the plain now-playing page again.
   render("12_back_to_playing");
+
+  st = base_state();
+  st.mode = ROUND_UI_READY;
+  st.battery_percent = 9;
+  round_ui_update(ui, &st, s_now);
+  render("13_ready_battery_low");
+
+  st = base_state();
+  now_playing(&st, "Café del Mar", "Energy 52", "Café del Mar Vol. 1");
+  st.headphones = true;
+  st.muted = true;
+  st.volume_percent = 100;
+  st.battery_percent = 100;
+  round_ui_update(ui, &st, s_now);
+  render("14_playing_widest_footer");
+
+  st = base_state();
+  now_playing(&st, "Café del Mar", "Energy 52", "Café del Mar Vol. 1");
+  st.has_battery = false;
+  round_ui_update(ui, &st, s_now);
+  render("15_playing_no_battery");
 
   if (s_failures) {
     fprintf(stderr, "Round UI host tests FAILED (%d)\n", s_failures);

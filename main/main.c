@@ -203,6 +203,10 @@ static void network_monitor_task(void *pvParameters) {
       if (!output_owned) {
         start_airplay_services();
       }
+      // On a reconnect the responder is already set up, and the mDNS
+      // component re-enables it from the IP event. If that request was
+      // dropped, the badge would stay off every sender's list.
+      mdns_airplay_refresh();
       if (dns_running) {
         dns_server_stop();
         dns_running = false;
@@ -328,6 +332,11 @@ static void on_airplay_activity(bool active) {
     playback_control_set_source(PLAYBACK_SOURCE_AIRPLAY);
   } else {
     auracast_sink_block(AURACAST_BLOCK_AIRPLAY, active);
+    if (active) {
+      // A broadcast that ended on its own stopped the playback task on its
+      // way out, and nothing else restarts it for AirPlay.
+      audio_output_start();
+    }
   }
 #endif
 #ifdef CONFIG_SENDSPIN_ENABLE

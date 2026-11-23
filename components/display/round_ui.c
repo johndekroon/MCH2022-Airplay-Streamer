@@ -25,6 +25,9 @@
 #define COLOR_OVERLAY lv_color_hex(0x000000)
 #define COLOR_TOAST   lv_color_hex(0x2C2C2C)
 
+// At or below this the battery level shows in red.
+#define BATTERY_LOW_PERCENT 15
+
 // A page is a full-screen layer of labels; the text of each label is
 // remembered so it is only set (which restarts its scrolling) on change.
 #define LINE_TEXT_MAX 96
@@ -334,6 +337,30 @@ round_ui_t *round_ui_create(lv_obj_t *screen, const round_ui_fonts_t *fonts) {
 // Pages
 // ============================================================================
 
+static const char *battery_symbol(const round_ui_state_t *st) {
+  if (st->charging) {
+    return LV_SYMBOL_CHARGE;
+  }
+  if (st->battery_percent >= 90) {
+    return LV_SYMBOL_BATTERY_FULL;
+  }
+  if (st->battery_percent >= 60) {
+    return LV_SYMBOL_BATTERY_3;
+  }
+  if (st->battery_percent >= 35) {
+    return LV_SYMBOL_BATTERY_2;
+  }
+  if (st->battery_percent > BATTERY_LOW_PERCENT) {
+    return LV_SYMBOL_BATTERY_1;
+  }
+  return LV_SYMBOL_BATTERY_EMPTY;
+}
+
+static bool battery_low(const round_ui_state_t *st) {
+  return st->has_battery && !st->charging &&
+         st->battery_percent <= BATTERY_LOW_PERCENT;
+}
+
 static void fill_message_page(round_ui_t *ui, const round_ui_state_t *st) {
   message_page_t *m = &ui->message;
   char buf[LINE_TEXT_MAX];
@@ -368,12 +395,21 @@ static void fill_message_page(round_ui_t *ui, const round_ui_state_t *st) {
     line_set(&m->title, st->device_name);
     line_set(&m->line1, "");
     line_set(&m->line2, "Ready for AirPlay");
-    line_set(&m->line3, "");
+    if (st->has_battery) {
+      snprintf(buf, sizeof(buf), "%s %d%%", battery_symbol(st),
+               st->battery_percent);
+      line_set(&m->line3, buf);
+    } else {
+      line_set(&m->line3, "");
+    }
     snprintf(buf, sizeof(buf), "%s", st->ip);
     line_set(&m->line4, buf);
     break;
   }
   line_color(&m->line4, st->mode == ROUND_UI_READY ? COLOR_DIM : COLOR_ACCENT);
+  line_color(&m->line3, st->mode == ROUND_UI_READY && battery_low(st)
+                            ? COLOR_MUTED
+                            : COLOR_SUBTLE);
 }
 
 static void fill_playing_page(round_ui_t *ui, const round_ui_state_t *st) {
@@ -417,10 +453,14 @@ static void fill_playing_page(round_ui_t *ui, const round_ui_state_t *st) {
 
   const char *icon = st->muted ? LV_SYMBOL_MUTE : LV_SYMBOL_VOLUME_MAX;
   // The level shows while muted too: it is what unmuting brings back.
-  snprintf(buf, sizeof(buf), "%s %d%%%s%s", icon, st->volume_percent,
-           st->headphones ? "   " LV_SYMBOL_AUDIO : "",
-           st->charging ? "   " LV_SYMBOL_CHARGE : "");
+  int n = snprintf(buf, sizeof(buf), "%s %d%%%s", icon, st->volume_percent,
+                   st->headphones ? "  " LV_SYMBOL_AUDIO : "");
+  if (st->has_battery && n > 0 && (size_t)n < sizeof(buf)) {
+    snprintf(buf + n, sizeof(buf) - (size_t)n, "   %s %d%%", battery_symbol(st),
+             st->battery_percent);
+  }
   line_set(&ui->footer, buf);
+  line_color(&ui->footer, battery_low(st) ? COLOR_MUTED : COLOR_DIM);
 }
 
 static void fill_info_page(round_ui_t *ui, const round_ui_state_t *st) {
@@ -433,6 +473,10 @@ static void fill_info_page(round_ui_t *ui, const round_ui_state_t *st) {
                    st->wifi_ssid[0] ? st->wifi_ssid : "No Wi-Fi", signal,
                    st->ip[0] ? st->ip : "No IP address",
                    st->headphones ? "Output: headphones" : "Output: speaker");
+  if (st->has_battery && n > 0 && (size_t)n < sizeof(body)) {
+    n += snprintf(body + n, sizeof(body) - (size_t)n, "\nBattery %d%%%s",
+                  st->battery_percent, st->charging ? ", charging" : "");
+  }
   if (st->version && n > 0 && (size_t)n < sizeof(body)) {
     snprintf(body + n, sizeof(body) - (size_t)n, "\nFirmware %s", st->version);
   }
