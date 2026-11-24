@@ -47,6 +47,10 @@ __attribute__((weak)) bool board_battery_read(int *percent, bool *charging) {
   return false;
 }
 
+__attribute__((weak)) int board_battery_millivolts(void) {
+  return -1;
+}
+
 __attribute__((weak)) bool board_headphones_active(void) {
   return false;
 }

@@ -53,6 +53,12 @@ esp_err_t wifi_scan(wifi_ap_record_t **ap_list, uint16_t *ap_count);
 void wifi_stop(void);
 
 /**
+ * Keep the radio awake (WIFI_PS_NONE) or let it sleep between beacons
+ * (WIFI_PS_MIN_MODEM). Only acts with CONFIG_WIFI_IDLE_POWER_SAVE.
+ */
+void wifi_set_idle_power_save(bool idle);
+
+/**
  * Set the DHCP hostname from the given device name.
  * Sanitizes to a valid DNS label (lowercase, hyphens for spaces/symbols).
  * Takes effect on the next DHCP transaction.

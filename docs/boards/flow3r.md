@@ -70,6 +70,18 @@ firmware allows, and 0 dB on the headphone amplifier (`MAX98091_SPEAKER_GAIN_DB`
 `MAX98091_HEADPHONE_GAIN_DB` in menuconfig). Below that the volume is applied in software,
 smoothly. While nothing plays, both outputs are muted, so the speakers do not hiss.
 
+## Battery
+
+While no sender is connected the badge saves what it can without dropping off the network:
+Wi-Fi sleeps between the access point's beacons, the codec is switched off, the screen's
+panel sleeps once the screen goes dark, and Auracast listens for broadcasts a tenth of the
+time instead of half. A sender still finds it and connects as before; while anything plays,
+everything is at full power.
+
+`/api/status` reports the battery voltage (`battery.mv`). `scripts/flow3r_battery_log.py`
+logs it once a minute; with `--report` it prints how fast it fell (mV per hour) over each
+stretch off the charger, which is how one build's battery life compares with another's.
+
 ## Wi-Fi
 
 On first boot the badge takes over the Wi-Fi network set up in the **flow3r settings**

@@ -65,9 +65,11 @@ static void configure_codec(audio_format_t *fmt, const char *name, int64_t sr,
 }
 
 // Codec registry - add new codecs here
-// ct values: 2=ALAC, 4=AAC, 8=AAC-ELD, 64=OPUS (based on AirPlay 2 protocol)
-static const rtsp_codec_t codec_registry[] = {
-    {"ALAC", 2}, {"AAC", 4}, {"AAC-ELD", 8}, {"OPUS", 64}, {NULL, 0}};
+// ct values: 1=PCM (16-bit big-endian, what pyatv and so Home Assistant
+// send), 2=ALAC, 4=AAC, 8=AAC-ELD, 64=OPUS (based on AirPlay 2 protocol)
+static const rtsp_codec_t codec_registry[] = {{"PCM", 1},   {"ALAC", 2},
+                                              {"AAC", 4},   {"AAC-ELD", 8},
+                                              {"OPUS", 64}, {NULL, 0}};
 
 bool rtsp_codec_configure(int64_t type_id, audio_format_t *fmt,
                           int64_t sample_rate, int64_t samples_per_frame) {
@@ -1280,6 +1282,25 @@ static void handle_setup(int socket, rtsp_conn_t *conn,
     }
 
     ESP_LOGI(TAG, "SETUP: Initial connection setup (no streams)");
+
+    // Apple senders keep time with PTP, but pyatv (and so Home Assistant)
+    // asks for NTP and serves it on timingPort, as AirPlay 1 does.  Its sync
+    // packets are then NTP anchors, which need the NTP client running.
+    char timing_protocol[8] = {0};
+    int64_t timing_port = 0;
+    if (is_bplist &&
+        bplist_find_string(body, body_len, "timingProtocol", timing_protocol,
+                           sizeof(timing_protocol)) &&
+        strcmp(timing_protocol, "NTP") == 0 &&
+        bplist_find_int(body, body_len, "timingPort", &timing_port) &&
+        timing_port > 0 && timing_port <= 65535) {
+      conn->client_timing_port = (uint16_t)timing_port;
+      ESP_LOGI(TAG, "SETUP: NTP timing on the sender's port %u",
+               conn->client_timing_port);
+      if (!start_ntp_timing_or_fail(socket, conn, req)) {
+        return;
+      }
+    }
 
     if (is_bplist) {
       uint8_t plist_body[128];

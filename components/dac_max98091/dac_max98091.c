@@ -162,6 +162,7 @@ static bool s_powered = false;        // DAC_POWER_ON
 static bool s_level_muted = false;    // volume at the bottom of the range
 static bool s_clock_paused = false;   // between on_i2s_stopping and _started
 static bool s_outputs_enabled = true; // dac_enable_speaker()
+static bool s_shut_down = false;      // DAC_POWER_OFF: SHDN, a few uA
 
 static uint8_t s_speaker_step = 0;
 static uint8_t s_headphone_step = 0;
@@ -335,6 +336,7 @@ static esp_err_t max98091_init(void *i2c_bus) {
   s_level_muted = false;
   s_clock_paused = false;
   s_outputs_enabled = true;
+  s_shut_down = false; // the init sequence ends running
 
   // The reset is not acknowledged reliably while it happens, so its result
   // is not checked.
@@ -406,13 +408,27 @@ static void max98091_set_volume(float volume_db) {
   xSemaphoreGive(s_mutex);
 }
 
+// With no session at all the whole codec is shut down: its amplifiers, DAC,
+// ADCs and mic bias otherwise draw several mA off the battery for nothing.
+// The registers keep their values, and the outputs are muted on either side
+// of the switch, so it makes no click. STANDBY (paused) keeps it running for
+// a quick resume.
 static void max98091_set_power_mode(dac_power_mode_t mode) {
   if (s_dev == NULL) {
     return;
   }
   xSemaphoreTake(s_mutex, portMAX_DELAY);
+  bool shut = mode == DAC_POWER_OFF;
+  if (!shut && s_shut_down &&
+      reg_write(MAX98091_REG_DEVICE_SHUTDOWN, MAX98091_DEVICE_RUN) == ESP_OK) {
+    s_shut_down = false;
+  }
   s_powered = mode == DAC_POWER_ON;
   apply_outputs_locked();
+  if (shut && !s_shut_down &&
+      reg_write(MAX98091_REG_DEVICE_SHUTDOWN, 0) == ESP_OK) {
+    s_shut_down = true;
+  }
   xSemaphoreGive(s_mutex);
 }
 

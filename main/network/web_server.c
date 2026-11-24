@@ -1638,6 +1638,7 @@ static esp_err_t status_handler(httpd_req_t *req) {
     cJSON *battery = cJSON_AddObjectToObject(json, "battery");
     cJSON_AddNumberToObject(battery, "percent", battery_percent);
     cJSON_AddBoolToObject(battery, "charging", charging);
+    cJSON_AddNumberToObject(battery, "mv", board_battery_millivolts());
   }
 
   cJSON *restart = cJSON_AddArrayToObject(json, "restart");

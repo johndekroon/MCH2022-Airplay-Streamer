@@ -96,3 +96,10 @@ CONFIG_AURACAST_SINK=y
 # Wi-Fi reconnect was dropped: the badge stayed off AirPlay's device list
 # until restarted.
 CONFIG_MDNS_TASK_PRIORITY=5
+# And free to run on either core, as lwIP's task is: while Auracast syncs, the
+# Bluetooth controller task holds core 0 for long stretches, and mDNS pinned
+# there answered nothing although the web server did.
+CONFIG_MDNS_TASK_AFFINITY_NO_AFFINITY=y
+
+# On a battery: the radio sleeps between beacons while no source is connected.
+CONFIG_WIFI_IDLE_POWER_SAVE=y

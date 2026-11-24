@@ -69,6 +69,7 @@ static volatile uint8_t s_portexp_in_drive =
 
 static bool s_has_battery = false;
 static volatile int s_battery_percent = -1;
+static volatile int s_battery_mv = -1;
 static adc_oneshot_unit_handle_t s_adc = NULL;
 static adc_cali_handle_t s_adc_cali = NULL;
 static bool s_has_imu = false;
@@ -312,7 +313,8 @@ static void battery_sample(void) {
       mv[j - 1] = t;
     }
   }
-  float volts = (float)mv[2] * 2.0f / 1000.0f;
+  s_battery_mv = mv[2] * 2;
+  float volts = (float)s_battery_mv / 1000.0f;
   s_battery_percent = flow3r_battery_percent(volts);
 }
 
@@ -542,6 +544,8 @@ esp_err_t iot_board_init(void) {
     if (settings_get_volume(&vol_db) == ESP_OK) {
       dac_set_volume(vol_db);
     }
+    // Shut down until the first session connects.
+    dac_set_power_mode(DAC_POWER_OFF);
     playback_events_register(on_playback_event, NULL);
   }
 
@@ -590,6 +594,10 @@ bool flow3r_board_charging(void) {
 
 bool board_headphones_active(void) {
   return dac_max98091_get_output() == MAX98091_OUTPUT_HEADPHONES;
+}
+
+int board_battery_millivolts(void) {
+  return s_has_battery && s_battery_percent >= 0 ? s_battery_mv : -1;
 }
 
 bool board_battery_read(int *percent, bool *charging) {

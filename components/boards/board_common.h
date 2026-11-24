@@ -89,6 +89,15 @@ void board_power_off(void);
 bool board_battery_read(int *percent, bool *charging);
 
 /**
+ * @brief The battery voltage the percentage was taken from, in millivolts.
+ *
+ * Finer than the percentage, so a drain rate can be measured over an hour.
+ *
+ * @return millivolts, or -1 without a battery monitor (the default).
+ */
+int board_battery_millivolts(void);
+
+/**
  * @brief Whether audio currently goes to headphones rather than speakers.
  *
  * @return true on boards that switch to a headphone jack and have something

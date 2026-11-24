@@ -35,6 +35,9 @@ typedef struct __attribute__((packed)) {
 #define TIMING_HISTORY_SIZE 8
 #define MIN_MEASUREMENTS    3
 #define TIMING_INTERVAL_MS  3000 // Send request every 3 seconds
+// Until locked: MIN_MEASUREMENTS at 3 s apart kept a new stream silent for
+// over 6 s.
+#define TIMING_FIRST_INTERVAL_MS 300
 
 #define NTP_STACK_SIZE 3072
 
@@ -193,7 +196,9 @@ static void ntp_task(void *pvParameters) {
   while (ntp.running) {
     // Send timing request periodically
     TickType_t now = xTaskGetTickCount();
-    if (now - last_request >= pdMS_TO_TICKS(TIMING_INTERVAL_MS)) {
+    uint32_t interval_ms =
+        ntp.locked ? TIMING_INTERVAL_MS : TIMING_FIRST_INTERVAL_MS;
+    if (now - last_request >= pdMS_TO_TICKS(interval_ms)) {
       send_timing_request();
       last_request = now;
     }

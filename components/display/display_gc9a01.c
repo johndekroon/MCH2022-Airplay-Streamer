@@ -284,6 +284,8 @@ static esp_err_t backlight_init(void) {
   return ESP_OK;
 }
 
+static esp_lcd_panel_handle_t s_panel;
+
 static void backlight_set(bool on) {
   uint32_t duty = on ? backlight_duty(CONFIG_DISPLAY_BRIGHTNESS) : 0;
   if (ledc_set_fade_time_and_start(LEDC_LOW_SPEED_MODE, BL_CHANNEL, duty,
@@ -544,6 +546,10 @@ static void display_task(void *arg) {
     if (want_lit != lit) {
       lit = want_lit;
       if (lit) {
+        // Out of sleep (120 ms) before anything is drawn or lit.
+        if (s_panel) {
+          esp_lcd_panel_disp_sleep(s_panel, false);
+        }
         // Redraw everything that changed while LVGL was paused.
         lvgl_port_resume();
         if (lvgl_port_lock(100)) {
@@ -556,6 +562,13 @@ static void display_task(void *arg) {
         lvgl_port_stop();
       }
       backlight_set(lit);
+      if (!lit && s_panel) {
+        // The panel's own driver keeps scanning a dark screen; asleep it
+        // draws microamps. After the fade, so the picture does not vanish
+        // under a still-lit backlight.
+        vTaskDelay(pdMS_TO_TICKS(BL_FADE_MS));
+        esp_lcd_panel_disp_sleep(s_panel, true);
+      }
     }
 
     vTaskDelay(pdMS_TO_TICKS(TASK_PERIOD_MS));
@@ -611,6 +624,7 @@ void display_init(void *bus) {
   esp_lcd_panel_handle_t panel = NULL;
   ESP_ERROR_CHECK(new_panel(io, &panel));
   ESP_ERROR_CHECK(esp_lcd_panel_init(panel));
+  s_panel = panel;
 
   // LVGL on core 0, away from the audio task on core 1.
   const lvgl_port_cfg_t lvgl_cfg = {

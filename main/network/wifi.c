@@ -51,6 +51,25 @@ static wifi_config_t s_ap_config;
 static void wifi_select_best_ap(const char *ssid);
 static void scan_and_connect_task(void *arg);
 
+void wifi_set_idle_power_save(bool idle) {
+#ifdef CONFIG_WIFI_IDLE_POWER_SAVE
+  static int s_ps = -1;
+  wifi_ps_type_t ps = idle ? WIFI_PS_MIN_MODEM : WIFI_PS_NONE;
+  if ((int)ps == s_ps) {
+    return;
+  }
+  esp_err_t err = esp_wifi_set_ps(ps);
+  if (err == ESP_OK) {
+    s_ps = (int)ps;
+    ESP_LOGI(TAG, "Power save: %s", idle ? "modem sleep" : "off");
+  } else {
+    ESP_LOGW(TAG, "Power save: %s", esp_err_to_name(err));
+  }
+#else
+  (void)idle;
+#endif
+}
+
 void wifi_set_hostname(const char *device_name) {
   if (!s_sta_netif || !device_name) {
     return;

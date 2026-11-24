@@ -170,6 +170,17 @@ menu "Airplay ESP Configuration"
             2.4 GHz AP for the same SSID is available, fall back to 2.4 GHz
             for a more reliable link. Lower (more negative) values make the
             receiver stick to 5 GHz even at weak signal.
+
+    config WIFI_IDLE_POWER_SAVE
+        bool "Modem sleep while nothing plays"
+        default n
+        help
+            Let the radio sleep between the access point's beacons (minimum
+            modem sleep) while no source is connected, and keep it awake
+            only while one is. Saves most of the Wi-Fi current on a
+            battery-powered board; a sender finds and connects to it as
+            before, since the access point holds multicast for the next
+            beacon.
     endmenu
 
     # Not user-visible: the log viewer's WebSocket turns other sites away

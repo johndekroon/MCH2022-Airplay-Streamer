@@ -54,6 +54,7 @@ static volatile bool s_cmd;
 static bis_sink_source_t s_sources[MAX_SOURCES];
 static int s_num_sources;
 static bool s_scanning;
+static bool s_scan_dense;
 static volatile int64_t s_last_adv_us; // last extended advertising report
 
 // Periodic sync, from HCI events.
@@ -491,19 +492,39 @@ static void controller_reset(void) {
   hci_cmd(OP_LE_SET_EVENT_MASK, le_mask, 8, NULL, 0, NULL);
 }
 
-static void scan_enable(bool on) {
-  if (on == s_scanning) {
+// Looking for a broadcast, the scan takes 30 ms of every 300: a source
+// advertising every 100 ms is still heard about once a second, and the radio
+// is free (or asleep, on a battery) the rest of the time. Catching a chosen
+// train's AUX_ADV_IND while syncing needs the denser 30 ms of 60.
+static void scan_set(bool on, bool dense) {
+  if (on == s_scanning && (!on || dense == s_scan_dense)) {
     return;
   }
+  uint8_t e[6] = {0, 0, 0, 0, 0, 0};
+  if (on && s_scanning) {
+    hci_cmd(OP_LE_SET_EXT_SCAN_ENABLE, e, sizeof(e), NULL, 0, NULL);
+  }
   if (on) {
-    // Own address public, accept all, 1M only; passive, 30 ms of 60 ms so
-    // the radio is not taken whole.
-    uint8_t p[] = {0x00, 0x00, 0x01, 0x00, 0x30, 0x00, 0x60, 0x00};
+    // Own address public, accept all, 1M only; passive.
+    uint16_t interval = dense ? 0x60 : 0x1E0;
+    uint8_t p[] = {0x00,
+                   0x00,
+                   0x01,
+                   0x00,
+                   0x30,
+                   0x00,
+                   (uint8_t)interval,
+                   (uint8_t)(interval >> 8)};
     hci_cmd(OP_LE_SET_EXT_SCAN_PARAMS, p, sizeof(p), NULL, 0, NULL);
   }
-  uint8_t e[6] = {on, 0, 0, 0, 0, 0};
+  e[0] = on;
   hci_cmd(OP_LE_SET_EXT_SCAN_ENABLE, e, sizeof(e), NULL, 0, NULL);
   s_scanning = on;
+  s_scan_dense = dense;
+}
+
+static void scan_enable(bool on) {
+  scan_set(on, false);
 }
 
 static bool pick_source(bis_sink_source_t *out) {
@@ -719,14 +740,15 @@ static void sink_task(void *arg) {
       // (a command that timed out), so start it again, and reset the
       // controller if even that brings nothing.
       int64_t quiet = now - (s_last_adv_us > t_state ? s_last_adv_us : t_state);
-      if (quiet > 15000000) {
+      // A sparse scan hears fewer reports, so the quiet limits allow for it.
+      if (quiet > 30000000) {
         ESP_LOGW(TAG, "scan hears nothing: resetting the controller");
         controller_reset();
         s_st.controller_resets++;
         s_scanning = false;
         scan_enable(true);
         t_state = now;
-      } else if (quiet > 5000000 && s_scanning && !s_rescanned) {
+      } else if (quiet > 10000000 && s_scanning && !s_rescanned) {
         ESP_LOGW(TAG, "scan hears nothing: restarting it");
         s_scanning = false;
         scan_enable(true);
@@ -742,7 +764,7 @@ static void sink_task(void *arg) {
         // The controller needs a scan running to catch the train's
         // AUX_ADV_IND; it is stopped again once synced.
         if (sync_create(&src)) {
-          scan_enable(true);
+          scan_set(true, true);
           set_state(BIS_SINK_SYNCING);
         }
         t_state = now;

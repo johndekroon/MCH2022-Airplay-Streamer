@@ -12,6 +12,8 @@
 #include "audio_buffer.h"
 #include "audio_decoder.h"
 #include "audio_receiver_internal.h"
+#include "playback_control.h"
+#include "playback_events.h"
 
 // How long a decoded frame waits for a timeline slot.  Ten minutes, not
 // seconds: a paused sender leaves the timeline full for as long as the pause
@@ -24,7 +26,54 @@
 // the AAC decoder's overlap buffers still hold the audio from before it.
 #define AAC_PRIME_FRAMES 2U
 
+// A Mac pausing a realtime stream says nothing about it: it keeps sending
+// packets of digital silence at the normal rate.  This long a run of them
+// counts as a pause, for the display and the codec.
+#define REALTIME_SILENCE_PAUSE_MS 3000U
+
 static const char *TAG = "audio_stream";
+
+static uint32_t s_silent_samples;
+static bool s_silence_paused;
+
+static bool pcm_is_silent(const int16_t *pcm, size_t count) {
+  for (size_t i = 0; i < count; i++) {
+    if (pcm[i] != 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// The resume is seen at decode time, a whole playout latency before it is
+// heard, so the codec is back on before the first sound reaches it.
+static void track_realtime_silence(const audio_receiver_state_t *state,
+                                   const int16_t *pcm, size_t samples,
+                                   int channels) {
+  if (!pcm_is_silent(pcm, samples * (size_t)channels)) {
+    s_silent_samples = 0;
+    if (s_silence_paused) {
+      s_silence_paused = false;
+      ESP_LOGI(TAG, "Sound again after silence: playing");
+      if (!playback_control_is_muted()) {
+        playback_events_emit(PLAYBACK_SOURCE_AIRPLAY, PLAYBACK_EVENT_PLAYING,
+                             NULL);
+      }
+    }
+    return;
+  }
+  uint32_t rate = state->stream->format.sample_rate > 0
+                      ? (uint32_t)state->stream->format.sample_rate
+                      : 44100U;
+  s_silent_samples += (uint32_t)samples;
+  if (!s_silence_paused &&
+      s_silent_samples >= rate / 1000U * REALTIME_SILENCE_PAUSE_MS) {
+    s_silence_paused = true;
+    ESP_LOGI(TAG, "%u ms of digital silence: treating it as a pause",
+             (unsigned)REALTIME_SILENCE_PAUSE_MS);
+    playback_events_emit(PLAYBACK_SOURCE_AIRPLAY, PLAYBACK_EVENT_PAUSED, NULL);
+  }
+}
 
 extern const audio_stream_ops_t audio_stream_realtime_ops;
 extern const audio_stream_ops_t audio_stream_buffered_ops;
@@ -204,6 +253,8 @@ bool audio_stream_process_accepted_frame(audio_receiver_state_t *state,
   }
 
   state->stats.packets_decoded++;
+  track_realtime_silence(state, decode_buffer, (size_t)decoded_samples,
+                         channels);
   return audio_stream_push_timeline_pcm(state, timestamp, decode_buffer,
                                         (size_t)decoded_samples, channels);
 }

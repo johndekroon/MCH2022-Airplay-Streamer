@@ -130,8 +130,7 @@ bool flow3r_bsp_spio_jacksense_right_get(void) {
   return false;
 }
 
-esp_err_t flow3r_bsp_i2c_write_to_device(uint8_t address,
-                                         const uint8_t *buffer,
+esp_err_t flow3r_bsp_i2c_write_to_device(uint8_t address, const uint8_t *buffer,
                                          size_t write_size,
                                          TickType_t ticks_to_wait) {
   (void)ticks_to_wait;
@@ -142,12 +141,10 @@ esp_err_t flow3r_bsp_i2c_write_to_device(uint8_t address,
   return ESP_OK;
 }
 
-esp_err_t flow3r_bsp_i2c_write_read_device(uint8_t address,
-                                           const uint8_t *write_buffer,
-                                           size_t write_size,
-                                           uint8_t *read_buffer,
-                                           size_t read_size,
-                                           TickType_t ticks_to_wait) {
+esp_err_t
+flow3r_bsp_i2c_write_read_device(uint8_t address, const uint8_t *write_buffer,
+                                 size_t write_size, uint8_t *read_buffer,
+                                 size_t read_size, TickType_t ticks_to_wait) {
   (void)ticks_to_wait;
   assert(address == MAX98091_I2C_ADDR && write_size == 1 && read_size == 1);
   read_buffer[0] = write_buffer[0] == MAX98091_REG_JACK_STATUS
@@ -248,8 +245,9 @@ static void test_matches_flow3r_firmware(void) {
       ours++;
     }
     if (ours == log_len) {
-      fprintf(stderr, "reference write %d (0x%02x=0x%02x) missing or out of "
-                      "order\n",
+      fprintf(stderr,
+              "reference write %d (0x%02x=0x%02x) missing or out of "
+              "order\n",
               i, want.reg, want.val);
       assert(false);
     }
@@ -273,9 +271,9 @@ static void test_matches_flow3r_firmware(void) {
     case MAX98091_REG_RIGHT_HP_VOLUME:
       // Our configured gain step, muted until playback starts.
       assert(muted((uint8_t)reg));
-      assert((regs[reg] & 0x3F) ==
-             (reg >= MAX98091_REG_LEFT_SPK_VOLUME ? speaker_step()
-                                                  : headphone_step()));
+      assert((regs[reg] & 0x3F) == (reg >= MAX98091_REG_LEFT_SPK_VOLUME
+                                        ? speaker_step()
+                                        : headphone_step()));
       continue;
     default:
       break;
@@ -348,10 +346,21 @@ static void test_outputs_follow_playback(void) {
   dac_enable_speaker(true);
   assert(!speaker_muted());
 
+  assert(regs[MAX98091_REG_DEVICE_SHUTDOWN] == MAX98091_DEVICE_RUN);
   dac_set_power_mode(DAC_POWER_OFF);
   assert(speaker_muted() && headphone_muted());
+  assert(regs[MAX98091_REG_DEVICE_SHUTDOWN] == 0);
+  dac_set_power_mode(DAC_POWER_STANDBY);
+  assert(regs[MAX98091_REG_DEVICE_SHUTDOWN] == MAX98091_DEVICE_RUN);
+  assert(speaker_muted() && headphone_muted());
+  dac_set_power_mode(DAC_POWER_OFF);
+  dac_set_power_mode(DAC_POWER_ON);
+  assert(regs[MAX98091_REG_DEVICE_SHUTDOWN] == MAX98091_DEVICE_RUN);
+  assert(!speaker_muted());
+  dac_set_power_mode(DAC_POWER_OFF);
   assert(!locked);
-  printf("  outputs follow playback, volume floor and I2S clock\n");
+  printf("  outputs follow playback, volume floor and I2S clock; shut down "
+         "with no session\n");
 }
 
 static void test_no_redundant_writes(void) {

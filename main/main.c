@@ -406,6 +406,23 @@ static void on_playback_event(playback_source_t source, playback_event_t event,
 }
 #endif
 
+#ifdef CONFIG_WIFI_IDLE_POWER_SAVE
+// The radio sleeps between beacons only while no source is connected: a
+// stream wants it awake, for its packets and the sender's clock.
+static void on_playback_power(playback_source_t source, playback_event_t event,
+                              const playback_event_data_t *data,
+                              void *user_data) {
+  (void)source;
+  (void)data;
+  (void)user_data;
+  if (event == PLAYBACK_EVENT_CONNECTED || event == PLAYBACK_EVENT_PLAYING) {
+    wifi_set_idle_power_save(false);
+  } else if (event == PLAYBACK_EVENT_DISCONNECTED) {
+    wifi_set_idle_power_save(true);
+  }
+}
+#endif
+
 void app_main(void) {
   ESP_LOGW(TAG, "Boot: reset reason %d", (int)esp_reset_reason());
 
@@ -631,6 +648,11 @@ void app_main(void) {
     }
   }
   log_dram("bluetooth");
+#endif
+
+#ifdef CONFIG_WIFI_IDLE_POWER_SAVE
+  playback_events_register(on_playback_power, NULL);
+  wifi_set_idle_power_save(!playback_events_any_connected());
 #endif
 
 #ifdef CONFIG_AURACAST_SINK
