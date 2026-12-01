@@ -8,7 +8,9 @@ Bluetooth speaker with AVRCP metadata and volume control.
 
     Bluetooth Classic exists only on the original ESP32. The ESP32-S3, S2 and C5 have
     Bluetooth LE or nothing at all, so A2DP is not available there. The generic `esp32s3`
-    build contains no Bluetooth support.
+    build contains no Bluetooth support. The [flow3r badge](../boards/flow3r.md#auracast-bluetooth-le-audio-broadcasts)
+    build uses the S3's Bluetooth LE radio to receive Auracast broadcasts instead; it
+    cannot pair with a phone like an A2DP speaker.
 
 The Bluedroid stack is used for A2DP. It is very tight on both RAM and flash, which is why
 Bluetooth builds are separate environments rather than being enabled everywhere.

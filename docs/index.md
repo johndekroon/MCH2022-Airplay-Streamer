@@ -39,7 +39,7 @@ No cloud. No app. Just tap and play.
 
 -   __Already have a board?__
 
-    SqueezeAMP, Esparagus Audio Brick, XIAO ESP32-C5 and more.
+    SqueezeAMP, Esparagus Audio Brick, XIAO ESP32-C5, the flow3r badge and more.
 
     [Pick your board](boards/index.md)
 
@@ -95,6 +95,7 @@ amplifier boards:
 - [Esparagus Audio Brick](boards/esparagus-audio-brick.md) — ESP32 or ESP32-S3 + TAS58xx DAC/amp, on-chip DSP, Ethernet
 - [Esparagus Audio Brick Dual](boards/esparagus-audio-brick-dual-dac.md) — ESP32-S3 + two amplifiers, active crossover, USB audio
 - [ESP32-S3 + PCM5102A](boards/esp32s3-pcm5102a.md) — the cheapest route, no soldering required
+- [flow3r badge](boards/flow3r.md) — ESP32-S3 badge with speakers, headphone jack, round display and battery; installs next to the badge's own firmware
 
 ESP32-based boards additionally support **Bluetooth A2DP**, so anything that can pair with
 a Bluetooth speaker can play to them when AirPlay is idle.
@@ -105,11 +106,12 @@ a Bluetooth speaker can play to them when AirPlay is idle.
 - **ALAC and AAC decoding** — handles both live streaming (Siri, calls) and music playback
 - **Multi-room** — PTP-based timing for synchronised playback across devices
 - **Bluetooth A2DP** — receive audio from phones and tablets (ESP32 boards only)
+- **Auracast** — play Bluetooth LE Audio broadcasts when nothing else plays ([flow3r badge](boards/flow3r.md#auracast-bluetooth-le-audio-broadcasts) only)
 - **W5500 Ethernet** — wired networking with automatic WiFi failover
 - **Web configuration** — set WiFi and device name from a browser
 - **OTA updates** — update over WiFi; USB is only needed for the first flash
 - **48 kHz output** — optional 44.1 → 48 kHz conversion for DACs and S/PDIF receivers that need it
-- **Displays** — optional OLED or 320×170 colour TFT showing track metadata and progress
+- **Displays** — optional OLED or 320×170 colour TFT showing track metadata and progress, and a round now-playing screen on the flow3r badge
 - **Hardware buttons** — optional physical play/pause, volume and track-skip buttons
 
 ### Limitations

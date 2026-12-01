@@ -13,6 +13,12 @@ a captive portal for you to configure it.
 
 That's it. Settings are stored in NVS and survive reboots and firmware updates.
 
+!!! note "flow3r badge"
+
+    The badge first tries the Wi-Fi network from its own flow3r settings and only falls
+    back to setup mode without one. Its setup network is called **`flow3r-AirPlay`**, and
+    the screen shows what to join. See [Wi-Fi on the flow3r](../boards/flow3r.md#wi-fi).
+
 !!! tip "If the WiFi connection fails"
 
     After several failed attempts the device returns to setup mode automatically, so you

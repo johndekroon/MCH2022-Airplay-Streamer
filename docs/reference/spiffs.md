@@ -14,6 +14,10 @@ A `storage` partition is added to the partition table:
 
 It is mounted at `/spiffs` on boot.
 
+The [flow3r badge](../boards/flow3r.md) is the exception: its partition table belongs to
+the badge's recovery bootloader and has no SPIFFS partition, so its web UI is
+compiled into the firmware (`CONFIG_WEB_UI_EMBEDDED`) and there is nothing to `uploadfs`.
+
 ## Data directory
 
 `data/` in the project root holds the files that get flashed to the partition:

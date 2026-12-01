@@ -9,6 +9,13 @@ another, use the browser installer.
 | **[B — PlatformIO](#option-b-platformio)** | You want to change build settings, or your board has no prebuilt binary | Python, a clone of the repo |
 | **[C — ESP-IDF](#option-c-esp-idf)** | You already work with ESP-IDF | ESP-IDF v6.1+ |
 
+!!! danger "flow3r badge: none of these"
+
+    All three methods write a bootloader and partition table, which removes the badge's
+    recovery image. The [flow3r badge](../boards/flow3r.md#installing) has its own
+    instructions: build with `pio run -e flow3r` and flash with `scripts/flow3r_flash.py`
+    (or `-t upload`, which calls it), or install the image from the badge's recovery mode.
+
 ## Option A — Install from your browser
 
 Pick your board and click Install. Nothing to download, no toolchain, no command line.

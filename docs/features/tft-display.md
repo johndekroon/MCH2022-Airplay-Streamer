@@ -42,6 +42,9 @@ none of this wiring applies to them — the pins are in their own pages:
 | [Louder-ESP32-S3-Pro](../boards/louder-esp32.md#louder-esp32-s3-pro) | 320×240 | GPIO 42 |
 | [Amped-Esparagus-Plus-S3](../boards/amped-esp32.md#amped-esparagus-plus-s3) | 320×240 | GPIO 1 |
 
+The [flow3r badge](../boards/flow3r.md#what-you-see) has a 240×240 round GC9A01 panel
+instead, with a layout of its own built for the circle; it too is set up by its build.
+
 ## Enabling
 
 The display is **disabled by default**, except on the boards above.

@@ -95,6 +95,18 @@ The Plus environments describe the **latest** board revision only — rev J1 and
 the ESP32 boards, rev H1 and later on the S3 ones. Earlier revisions wire SDA and SCL
 the other way round and answer at a different I2C address.
 
+## Badges
+
+| Environment | Chip | Codec | Flash | Bluetooth |
+| --- | --- | --- | --- | :-: |
+| `flow3r` | ESP32-S3 | MAX98091 | 16 MB | Auracast receive only |
+
+The [flow3r badge](../boards/flow3r.md) build installs into the badge's app slot, next to
+the flow3r recovery image. Its `-t upload` goes through `scripts/flow3r_flash.py`, which
+writes the app slot alone and never a bootloader or partition table. The web UI is built
+into the firmware because the badge has no SPIFFS partition, so there is no `uploadfs`,
+and there is no OTA.
+
 ## Targets without a PlatformIO environment
 
 These have sdkconfig defaults and are built through ESP-IDF directly.
@@ -131,7 +143,8 @@ Everything else you build yourself. On an ESP32 board that can do Bluetooth the 
 binary always includes it, so there is no prebuilt `squeezeamp`, `esparagus-audio-brick`,
 `esparagus-louder`, `hifi-esp32`, `hifi-esp32-plus`, `loud-esp32`, `amped-esp32`,
 `amped-esp32-plus` or `louder-esp32` — build one of those yourself if you want the RAM
-and flash back. `amped-esparagus-plus-s3` has no prebuilt binary either.
+and flash back. `amped-esparagus-plus-s3` has no prebuilt binary either, and neither has
+`flow3r`: a merged image starting at `0x0` would overwrite the badge's recovery bootloader.
 
 The same list runs on every push to `staging` and publishes a rolling
 [beta](../getting-started/flashing.md#beta-builds) pre-release, so each of these boards
@@ -167,7 +180,7 @@ how Bluetooth gets enabled.
 ```bash
 pio run -e <env> -t build      # Build
 pio run -e <env> -t upload     # Build and flash over USB
-pio run -e <env> -t uploadfs   # Flash the SPIFFS image from data/
+pio run -e <env> -t uploadfs   # Flash the SPIFFS image from data/ (not on flow3r)
 pio run -e <env> -t monitor    # Serial monitor at 115200 baud
 pio run -e <env> -t menuconfig # Kconfig configuration
 ```

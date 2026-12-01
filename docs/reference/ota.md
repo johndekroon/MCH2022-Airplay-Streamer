@@ -18,6 +18,12 @@ name, WiFi credentials, volume, EQ — survive the update.
     existed, the first flash has to happen over serial, because the partition layout
     itself changes. See [SPIFFS filesystem](spiffs.md#flashing-the-image).
 
+!!! note "No OTA on the flow3r badge"
+
+    The badge has a single app slot (its recovery image owns the other), so the update
+    page is switched off there. Update it from the badge's recovery mode or over USB, as
+    described on [its page](../boards/flow3r.md#installing).
+
 ## Updating files without reflashing
 
 Web pages, the ST7789 background image and TAS57xx hybrid flow programs live on SPIFFS and

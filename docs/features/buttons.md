@@ -43,6 +43,10 @@ device.
 
 Volume buttons auto-repeat: hold for 500 ms and the action repeats every 200 ms.
 
+The [flow3r badge](../boards/flow3r.md#buttons) maps the same actions onto its two
+three-way shoulder buttons by itself, and adds mute, screen off and an information page
+on long presses. None of the wiring or configuration below applies to it.
+
 ## Wiring
 
 Buttons are **active-low** — wire each one between its GPIO and GND.

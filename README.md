@@ -27,7 +27,9 @@ HomePod or an AirPlay TV.
 Works with **ESP32**, **ESP32-S2**, **ESP32-S3** and **ESP32-C5** chips, including the
 [SqueezeAMP](https://github.com/philippe44/SqueezeAMP) (ESP32 + TAS5756) and
 [Esparagus Audio Brick](https://sonocotta.com/espragus-audio-brick/) (ESP32 + TAS5825M)
-boards, which have amplifiers built in.
+boards, which have amplifiers built in, and the [flow3r](https://flow3r.garden) badge
+(ESP32-S3 + MAX98091, round display, battery), where it installs next to the badge's own
+firmware.
 
 ESP32-based boards also support **Bluetooth A2DP**, so anything that can pair with a
 Bluetooth speaker can play to them when AirPlay is idle. The Esparagus Audio Brick
@@ -60,6 +62,7 @@ pio run -e esp32s3 -t uploadfs   # required — writes the web UI to SPIFFS
 - **ALAC and AAC decoding** — live streaming (Siri, calls) and music playback
 - **Multi-room** — PTP-based timing for synchronised playback
 - **Bluetooth A2DP** — receive audio from phones and tablets (ESP32 boards only)
+- **Auracast** — Bluetooth LE Audio broadcasts (flow3r badge only)
 - **W5500 Ethernet** — wired networking with automatic WiFi failover
 - **Web configuration** and **OTA updates** — USB is only needed for the first flash
 - **48 kHz output** — optional 44.1 → 48 kHz conversion via a sinc resampler
@@ -73,7 +76,7 @@ Audio only, one speaker per board, and a decent WiFi signal is required.
 | | |
 | --- | --- |
 | [Getting started](https://rbouteiller.github.io/airplay-esp32/getting-started/) | Shopping list, assembly, flashing, first boot |
-| [Supported boards](https://rbouteiller.github.io/airplay-esp32/boards/) | SqueezeAMP, Esparagus Audio Brick, XIAO ESP32-C5, custom boards |
+| [Supported boards](https://rbouteiller.github.io/airplay-esp32/boards/) | SqueezeAMP, Esparagus Audio Brick, XIAO ESP32-C5, flow3r badge, custom boards |
 | [Features](https://rbouteiller.github.io/airplay-esp32/features/bluetooth/) | Bluetooth, Ethernet, displays, buttons, AirPlay tuning |
 | [Reference](https://rbouteiller.github.io/airplay-esp32/reference/build-environments/) | Build environments, SPIFFS, OTA, architecture |
 | [Troubleshooting](https://rbouteiller.github.io/airplay-esp32/troubleshooting/) | No sound, no setup WiFi, dropouts, build errors |

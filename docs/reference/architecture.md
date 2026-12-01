@@ -162,7 +162,8 @@ main/
 │   ├── audio_resample.c        # 44.1 → 48 kHz conversion
 │   ├── audio_output*.c         # I2S, S/PDIF and USB backends
 │   ├── audio_eq.c              # Software EQ for DACs without a DSP
-│   └── a2dp_sink.c             # Bluetooth A2DP sink
+│   ├── a2dp_sink.c             # Bluetooth A2DP sink
+│   └── auracast_sink.c         # Auracast (LE Audio broadcast) source, flow3r only
 ├── rtsp/                       # RTSP server, handlers, crypto, FairPlay
 ├── hap/                        # HomeKit pairing — SRP, Ed25519
 ├── plist/                      # Apple property list parsing
@@ -175,7 +176,9 @@ components/
 ├── dac/                        # Abstract DAC API, Kconfig-selected
 ├── dac_tas57xx/                # TAS5756/5754/5751 with hybrid flow DSP
 ├── dac_tas58xx/                # TAS5825M with on-chip DSP and 15-band EQ
-├── display/                    # OLED (u8g2) and ST7789 (LVGL 9) drivers
+├── dac_max98091/               # MAX98091 codec (flow3r), software volume
+├── display/                    # OLED (u8g2), ST7789 and round GC9A01 (LVGL 9)
+├── le_audio_bis/               # Auracast receiver on the S3 controller (flow3r)
 ├── boards/                     # Per-board HAL — GPIOs, SPI bus, init
 ├── spiffs_storage/             # SPIFFS mount
 ├── audio-resampler/            # Sinc-based resampler
@@ -196,7 +199,7 @@ components/
 | Web server | `main/network/` | Configuration interface |
 | DAC abstraction | `components/dac/` | Kconfig-selected DAC API |
 | Board support | `components/boards/` | Per-board HAL |
-| Display | `components/display/` | OLED or ST7789 TFT |
+| Display | `components/display/` | OLED, ST7789 TFT or the flow3r's round GC9A01 |
 | SPIFFS storage | `components/spiffs_storage/` | Filesystem mount |
 | Buttons | `main/buttons.c` | Debounced button input |
 
