@@ -175,7 +175,7 @@ static bool decoders_setup(const base_bis_t *bis, int n, const biginfo_t *bi) {
   // family all go to 48 kHz so the output clock never has to move. 44.1 kHz
   // stays as it is: its spectrum does not map onto a 48 kHz frame.
   s_out_rate = s_rate == 44100 ? s_rate : 48000;
-  s_frame_samples = lc3_frame_samples(bis[0].frame_us, s_out_rate);
+  s_frame_samples = lc3_frame_samples(bis[0].frame_us, (int)s_out_rate);
   if (s_frame_samples <= 0 || s_frame_samples > FRAME_MAX) {
     ESP_LOGE(TAG, "unsupported LC3 %lu Hz / %u us", (unsigned long)s_rate,
              bis[0].frame_us);
@@ -207,13 +207,13 @@ static bool decoders_setup(const base_bis_t *bis, int n, const biginfo_t *bi) {
                           : (uint32_t)sl->cfg.frame_us * sl->cfg.blocks;
     playout_init(&sl->po, sdu_us, 25000);
     for (int c = 0; c < sl->cfg.channels; c++) {
-      unsigned sz = lc3_decoder_size(sl->cfg.frame_us, s_out_rate);
+      unsigned sz = lc3_decoder_size(sl->cfg.frame_us, (int)s_out_rate);
       sl->dec_mem[c] = alloc(sz);
       if (!sl->dec_mem[c]) {
         return false;
       }
-      sl->dec[c] = lc3_setup_decoder(sl->cfg.frame_us, s_rate, s_out_rate,
-                                     sl->dec_mem[c]);
+      sl->dec[c] = lc3_setup_decoder(sl->cfg.frame_us, (int)s_rate,
+                                     (int)s_out_rate, sl->dec_mem[c]);
     }
   }
   s_num_slots = n;

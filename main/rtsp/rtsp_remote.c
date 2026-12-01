@@ -31,7 +31,7 @@ static const char *TAG = "rtsp_remote";
 // One command at a time. Until the sender confirms the last one (or this much
 // time passes), further presses are dropped rather than queued: queued play/
 // pause toggles arrive together and cancel each other out.
-#define REPLY_WAIT_US (3 * 1000 * 1000)
+#define REPLY_WAIT_US (3LL * 1000 * 1000)
 
 static SemaphoreHandle_t s_lock = NULL;
 static int s_socket = -1;

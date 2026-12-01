@@ -490,7 +490,7 @@ int __wrap_r_lld_rxdesc_check_hack(uint8_t act_id) {
              lld_sync_env[act_id]) {
     biginfo_t bi;
     if (acad_biginfo(idx, &bi)) {
-      if (s_started && memcmp(bi.chm, s_chm, sizeof(s_chm))) {
+      if (s_started && memcmp(bi.chm, s_chm, sizeof(s_chm)) != 0) {
         memcpy(s_chm, bi.chm, sizeof(s_chm));
         s_stats.chm_updates++;
       }
@@ -619,7 +619,7 @@ void __wrap_r_sch_prog_push(sch_prog_params_t *p) {
     int32_t to_anchor = hus_between((uint32_t)now, (int32_t)(now >> 32),
                                     *(const uint32_t *)(env + SYNC_ENV_ANCHOR),
                                     *(const int16_t *)(env + SYNC_ENV_FINE));
-    int32_t lead = hus_between(p->time_hs, p->time_hus,
+    int32_t lead = hus_between(p->time_hs, (int32_t)p->time_hus,
                                *(const uint32_t *)(env + SYNC_ENV_ANCHOR),
                                *(const int16_t *)(env + SYNC_ENV_FINE));
     int64_t at_us = (to_anchor + (lead > 0 ? lead : 0)) / 2 +
@@ -629,7 +629,7 @@ void __wrap_r_sch_prog_push(sch_prog_params_t *p) {
     }
     int64_t now_us = esp_timer_get_time();
     s->start_us = now_us + hus_between((uint32_t)now, (int32_t)(now >> 32),
-                                       p->time_hs, p->time_hus) /
+                                       p->time_hs, (int32_t)p->time_hus) /
                                2;
     s->abort_at_us = now_us + at_us;
     s->evt_open = true;

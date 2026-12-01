@@ -1,0 +1,5 @@
+# bis_ctrl.c drives the Bluetooth controller through its registers and
+# exchange memory, which live at fixed addresses.
+InheritParentConfig: true
+Checks: >
+  -clang-analyzer-core.FixedAddressDereference

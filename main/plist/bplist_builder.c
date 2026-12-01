@@ -68,6 +68,10 @@ static bool bplist_write_ascii_string(uint8_t *out, size_t capacity,
   return true;
 }
 
+// The analyzer follows string literals in here without their contents and
+// reads past the NUL, which every multi-byte branch stops at first: a NUL is
+// no continuation byte. Constant ASCII strings take the ASCII path anyway.
+// NOLINTBEGIN(clang-analyzer-security.ArrayBound)
 static bool bplist_utf8_next(const char **cursor, uint32_t *codepoint) {
   const uint8_t *s = (const uint8_t *)*cursor;
   uint32_t cp;
@@ -166,6 +170,7 @@ static bool bplist_write_utf8_string(uint8_t *out, size_t capacity, size_t *pos,
   }
   return true;
 }
+// NOLINTEND(clang-analyzer-security.ArrayBound)
 
 static bool bplist_write_data(uint8_t *out, size_t capacity, size_t *pos,
                               const uint8_t *data, size_t len) {

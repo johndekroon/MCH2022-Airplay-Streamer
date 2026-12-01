@@ -83,7 +83,7 @@ static void on_pcm(void *ctx, const int16_t *pcm, size_t frames,
   for (size_t i = 0; i < frames; i++) {
     for (int c = 0; c < 2; c++) {
       int16_t v = pcm[2 * i + c];
-      s_meas_sq[c] += (int32_t)v * v;
+      s_meas_sq[c] += (uint64_t)((int32_t)v * v);
       s_meas_zc[c] += (v >= 0) != (s_meas_prev[c] >= 0);
       s_meas_prev[c] = v;
     }

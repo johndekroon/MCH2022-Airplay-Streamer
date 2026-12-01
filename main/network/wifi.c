@@ -251,7 +251,15 @@ static void wifi_select_best_ap(const char *ssid) {
     return;
   }
 
-  esp_wifi_scan_get_ap_records(&ap_count, ap_list);
+  // The list can come back shorter than counted, even empty; then there is no
+  // AP to lock to and the connect goes ahead unlocked.
+  if (esp_wifi_scan_get_ap_records(&ap_count, ap_list) != ESP_OK ||
+      ap_count == 0) {
+    esp_wifi_clear_ap_list();
+    free(ap_list);
+    free(skip);
+    return;
+  }
 
   // Pass over the AP that refused us, unless it is the only one.
   int usable = 0;
@@ -309,6 +317,12 @@ static void wifi_select_best_ap(const char *ssid) {
     best_idx = best_24;
   }
 #endif
+
+  if (best_idx < 0) {
+    free(ap_list);
+    free(skip);
+    return;
+  }
 
   ESP_LOGI(TAG, "Found %d APs for SSID '%s', best: " MACSTR " (rssi=%d, ch=%d)",
            ap_count, ssid, MAC2STR(ap_list[best_idx].bssid),

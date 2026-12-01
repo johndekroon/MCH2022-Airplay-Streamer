@@ -23,9 +23,11 @@ static const cJSON *lookup(const cJSON *root, const char *const *path,
 static void copy_string(const cJSON *root, const char *const *path,
                         size_t depth, char *out, size_t len) {
   const cJSON *node = lookup(root, path, depth);
-  if (cJSON_IsString(node) && node->valuestring &&
-      strlen(node->valuestring) < len) {
-    strcpy(out, node->valuestring);
+  if (cJSON_IsString(node) && node->valuestring) {
+    size_t n = strlen(node->valuestring);
+    if (n < len) {
+      memcpy(out, node->valuestring, n + 1);
+    }
   }
 }
 

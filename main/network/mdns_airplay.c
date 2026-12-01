@@ -212,6 +212,9 @@ void mdns_airplay_refresh(void) {
     if (netif == NULL || !esp_netif_is_netif_up(netif)) {
       continue;
     }
+    // The actions are bit flags meant to be combined (mdns_service.c tests
+    // each bit), so the OR is no member of the enum.
+    // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
     esp_err_t err = mdns_netif_action(netif, MDNS_EVENT_ENABLE_IP4 |
                                                  MDNS_EVENT_ANNOUNCE_IP4);
     if (err != ESP_OK) {
