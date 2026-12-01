@@ -106,7 +106,7 @@ a Bluetooth speaker can play to them when AirPlay is idle.
 - **ALAC and AAC decoding** — handles both live streaming (Siri, calls) and music playback
 - **Multi-room** — PTP-based timing for synchronised playback across devices
 - **Bluetooth A2DP** — receive audio from phones and tablets (ESP32 boards only)
-- **Auracast** — play Bluetooth LE Audio broadcasts when nothing else plays ([flow3r badge](boards/flow3r.md#auracast-bluetooth-le-audio-broadcasts) only)
+- **Auracast** — play Bluetooth LE Audio broadcasts when nothing else plays (ESP32-S3; for now only enabled in the [flow3r badge](boards/flow3r.md#auracast-bluetooth-le-audio-broadcasts) build)
 - **W5500 Ethernet** — wired networking with automatic WiFi failover
 - **Web configuration** — set WiFi and device name from a browser
 - **OTA updates** — update over WiFi; USB is only needed for the first flash

@@ -62,7 +62,7 @@ pio run -e esp32s3 -t uploadfs   # required — writes the web UI to SPIFFS
 - **ALAC and AAC decoding** — live streaming (Siri, calls) and music playback
 - **Multi-room** — PTP-based timing for synchronised playback
 - **Bluetooth A2DP** — receive audio from phones and tablets (ESP32 boards only)
-- **Auracast** — Bluetooth LE Audio broadcasts (flow3r badge only)
+- **Auracast** — Bluetooth LE Audio broadcasts (ESP32-S3; for now only enabled in the flow3r badge build)
 - **W5500 Ethernet** — wired networking with automatic WiFi failover
 - **Web configuration** and **OTA updates** — USB is only needed for the first flash
 - **48 kHz output** — optional 44.1 → 48 kHz conversion via a sinc resampler
