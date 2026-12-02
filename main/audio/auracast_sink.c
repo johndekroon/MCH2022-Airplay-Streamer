@@ -219,10 +219,12 @@ static void release(void) {
   s_keep_mute = playback_control_is_muted() && s_enabled && !s_blocked;
   audio_output_set_source(NULL);
   audio_output_stop(); // joins the playback task: no read is in flight
-  s_claimed = false;
   playback_events_emit(PLAYBACK_SOURCE_AURACAST, PLAYBACK_EVENT_DISCONNECTED,
                        NULL);
   playback_control_set_source(playback_events_active_source());
+  // Last: an AirPlay takeover waits for this flag and then claims the
+  // controls, which the fallback above would otherwise overwrite.
+  s_claimed = false;
 }
 
 // ---- control task
