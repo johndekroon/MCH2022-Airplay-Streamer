@@ -43,6 +43,15 @@ uses numeric confirmation instead of a PIN. On its own it accepts every request.
 (`bt_a2dp_sink_pairing_pending()` / `bt_a2dp_sink_pairing_reply()`), so a board with a
 screen and a button can show the number and let the user confirm it.
 
+## Codecs
+
+By default the Bluedroid stack decodes SBC, the codec every A2DP device has. A board can
+also offer **AAC** by setting `CONFIG_BT_A2DP_USE_EXTERNAL_CODEC`,
+`CONFIG_BT_A2DP_CODEC_AAC_ENABLED` and `CONFIG_BT_A2DP_SEP_NUM_MAX=2`: the stack then hands
+over the encoded frames, and `a2dp_sink.c` decodes both AAC and SBC with esp_audio_codec.
+An iPhone sends AAC (256 kbit/s) when it is offered, which sounds clearly better than its
+SBC. The decoder runs on its own task, whose stack costs about 6 KB of internal RAM.
+
 ## Build environments
 
 | Environment | Board | Features |

@@ -33,6 +33,11 @@
 #include "esp_gap_bt_api.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#ifdef CONFIG_BT_A2DP_USE_EXTERNAL_CODEC
+#include "esp_aac_dec.h"
+#include "esp_audio_dec.h"
+#include "esp_sbc_dec.h"
+#endif
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -306,6 +311,258 @@ static void bt_a2dp_data_cb(const uint8_t *data, uint32_t len) {
   }
 }
 
+#ifdef CONFIG_BT_A2DP_USE_EXTERNAL_CODEC
+/* ========================================================================== */
+/* External codec — the stack hands over SBC or AAC frames, decoded here      */
+/* ========================================================================== */
+
+// Offering AAC is what makes an iPhone send it instead of SBC.  The frames
+// arrive without their RTP/LATM framing; a task decodes them with
+// esp_audio_codec and feeds the PCM to the ringbuffer like the internal codec.
+#define DEC_QUEUE_LEN  24
+#define DEC_TASK_STACK 6144
+#define DEC_TASK_PRIO  (I2S_TASK_PRIO + 1)
+#define DEC_OUT_BYTES  8192 // a HE-AAC frame: 2048 samples x 2 ch x 16 bit
+
+static QueueHandle_t s_dec_queue = NULL;
+static SemaphoreHandle_t s_dec_lock = NULL;
+static esp_audio_dec_handle_t s_dec = NULL;
+static int s_dec_channels = 2;
+static uint32_t s_dec_errors = 0;
+static uint32_t s_dec_drops = 0;
+
+static uint32_t mcc_sample_rate(const esp_a2d_mcc_t *mcc) {
+  if (mcc->type == ESP_A2D_MCT_M24) {
+    const esp_a2d_cie_m24_t *m24 = &mcc->cie.m24_info;
+    if (m24->samp_freq2 & ESP_A2D_M24_CIE_SF2_48K) {
+      return 48000;
+    }
+    if (m24->samp_freq1 & ESP_A2D_M24_CIE_SF1_44K) {
+      return 44100;
+    }
+    if (m24->samp_freq1 & ESP_A2D_M24_CIE_SF1_32K) {
+      return 32000;
+    }
+    return 44100;
+  }
+  const uint8_t sf = mcc->cie.sbc_info.samp_freq;
+  if (sf & ESP_A2D_SBC_CIE_SF_48K) {
+    return 48000;
+  }
+  if (sf & ESP_A2D_SBC_CIE_SF_32K) {
+    return 32000;
+  }
+  if (sf & ESP_A2D_SBC_CIE_SF_16K) {
+    return 16000;
+  }
+  return 44100;
+}
+
+static int mcc_channels(const esp_a2d_mcc_t *mcc) {
+  if (mcc->type == ESP_A2D_MCT_M24) {
+    return (mcc->cie.m24_info.ch & ESP_A2D_M24_CIE_CH_2) ? 2 : 1;
+  }
+  return (mcc->cie.sbc_info.ch_mode & ESP_A2D_SBC_CIE_CH_MODE_MONO) ? 1 : 2;
+}
+
+static void dec_close_locked(void) {
+  if (s_dec != NULL) {
+    esp_audio_dec_close(s_dec);
+    s_dec = NULL;
+  }
+}
+
+// Called on ESP_A2D_AUDIO_CFG_EVT: the phone picked a codec.
+static void dec_configure(const esp_a2d_mcc_t *mcc) {
+  xSemaphoreTake(s_dec_lock, portMAX_DELAY);
+  dec_close_locked();
+  s_dec_channels = mcc_channels(mcc);
+  esp_audio_err_t err = ESP_AUDIO_ERR_FAIL;
+  if (mcc->type == ESP_A2D_MCT_M24) {
+    const esp_a2d_cie_m24_t *m24 = &mcc->cie.m24_info;
+    esp_aac_dec_cfg_t aac = ESP_AAC_DEC_CONFIG_DEFAULT();
+    aac.sample_rate = (int32_t)mcc_sample_rate(mcc);
+    aac.channel = (uint8_t)s_dec_channels;
+    aac.bits_per_sample = ESP_AUDIO_BIT16;
+    aac.no_adts_header = true;
+    aac.aac_plus_enable =
+        (m24->obj_type & (ESP_A2D_M24_CIE_OBJ_TYPE_4_HE_AAC |
+                          ESP_A2D_M24_CIE_OBJ_TYPE_4_HE_AAC_V2)) != 0;
+    esp_audio_dec_cfg_t cfg = {
+        .type = ESP_AUDIO_TYPE_AAC, .cfg = &aac, .cfg_sz = sizeof(aac)};
+    err = esp_audio_dec_open(&cfg, &s_dec);
+    ESP_LOGI(TAG,
+             "AAC: obj=0x%02x %" PRIu32 " Hz %d ch vbr=%d bitrate=%" PRIu32,
+             m24->obj_type, mcc_sample_rate(mcc), s_dec_channels, m24->vbr,
+             ((uint32_t)m24->br1 << 16) | ((uint32_t)m24->br2 << 8) | m24->br3);
+  } else if (mcc->type == ESP_A2D_MCT_SBC) {
+    const esp_a2d_cie_sbc_t *sbc = &mcc->cie.sbc_info;
+    esp_sbc_dec_cfg_t sbc_cfg = ESP_SBC_DEC_CONFIG_DEFAULT();
+    sbc_cfg.ch_num = (uint8_t)s_dec_channels;
+    esp_audio_dec_cfg_t cfg = {
+        .type = ESP_AUDIO_TYPE_SBC, .cfg = &sbc_cfg, .cfg_sz = sizeof(sbc_cfg)};
+    err = esp_audio_dec_open(&cfg, &s_dec);
+    ESP_LOGI(TAG,
+             "SBC: %" PRIu32 " Hz mode=0x%x blocks=0x%x subbands=0x%x "
+             "alloc=0x%x bitpool %u-%u",
+             mcc_sample_rate(mcc), sbc->ch_mode, sbc->block_len,
+             sbc->num_subbands, sbc->alloc_mthd, sbc->min_bitpool,
+             sbc->max_bitpool);
+  }
+  if (err != ESP_AUDIO_ERR_OK) {
+    ESP_LOGE(TAG, "Decoder open failed for codec %d: %d", mcc->type, err);
+    s_dec = NULL;
+  }
+  xSemaphoreGive(s_dec_lock);
+}
+
+static void dec_drain_queue(void) {
+  esp_a2d_audio_buff_t *buf = NULL;
+  while (s_dec_queue != NULL && xQueueReceive(s_dec_queue, &buf, 0) == pdTRUE) {
+    esp_a2d_audio_buff_free(buf);
+  }
+}
+
+// Mono frames become stereo in place, back to front: the ringbuffer and
+// everything after it carry interleaved stereo only.
+static size_t widen_mono(uint8_t *pcm, size_t bytes) {
+  int16_t *s = (int16_t *)pcm;
+  const size_t n = bytes / sizeof(int16_t);
+  for (size_t i = n; i-- > 0;) {
+    s[2 * i] = s[i];
+    s[2 * i + 1] = s[i];
+  }
+  return bytes * 2U;
+}
+
+static void bt_dec_task(void *arg) {
+  (void)arg;
+  uint8_t *out = heap_caps_malloc(DEC_OUT_BYTES * 2U, MALLOC_CAP_SPIRAM);
+  if (out == NULL) {
+    out = malloc(DEC_OUT_BYTES * 2U);
+  }
+  if (out == NULL) {
+    ESP_LOGE(TAG, "Decoder output buffer allocation failed");
+    vTaskDelete(NULL);
+    return;
+  }
+  while (true) {
+    esp_a2d_audio_buff_t *buf = NULL;
+    if (xQueueReceive(s_dec_queue, &buf, portMAX_DELAY) != pdTRUE) {
+      continue;
+    }
+    xSemaphoreTake(s_dec_lock, portMAX_DELAY);
+    esp_audio_dec_in_raw_t in = {.buffer = buf->data, .len = buf->data_len};
+    while (s_dec != NULL && in.len > 0) {
+      esp_audio_dec_out_frame_t frame = {.buffer = out, .len = DEC_OUT_BYTES};
+      esp_audio_err_t err = esp_audio_dec_process(s_dec, &in, &frame);
+      if (err != ESP_AUDIO_ERR_OK) {
+        if (s_dec_errors++ % 100U == 0U) {
+          ESP_LOGW(TAG, "Decode failed: %d (%" PRIu32 " so far)", err,
+                   s_dec_errors);
+        }
+        break;
+      }
+      size_t bytes = frame.decoded_size;
+      if (s_dec_channels == 1) {
+        bytes = widen_mono(out, bytes);
+      }
+      if (bytes > 0U) {
+        bt_a2dp_data_cb(out, (uint32_t)bytes);
+      }
+      if (in.consumed == 0U) {
+        break;
+      }
+      in.buffer += in.consumed;
+      in.len -= in.consumed;
+    }
+    xSemaphoreGive(s_dec_lock);
+    esp_a2d_audio_buff_free(buf);
+  }
+}
+
+// BT stack context: hand the frames over without blocking.
+static void bt_a2dp_audio_data_cb(esp_a2d_conn_hdl_t conn_hdl,
+                                  esp_a2d_audio_buff_t *buf) {
+  (void)conn_hdl;
+  if (buf == NULL) {
+    return;
+  }
+  if (s_dec_queue == NULL || buf->data_len == 0U ||
+      xQueueSend(s_dec_queue, &buf, 0) != pdTRUE) {
+    if (s_dec_drops++ % 100U == 0U) {
+      ESP_LOGW(TAG, "Decoder queue full, dropping (%" PRIu32 " so far)",
+               s_dec_drops);
+    }
+    esp_a2d_audio_buff_free(buf);
+  }
+}
+
+static esp_err_t dec_init(void) {
+  esp_aac_dec_register();
+  esp_sbc_dec_register();
+  s_dec_lock = xSemaphoreCreateMutex();
+  s_dec_queue = xQueueCreate(DEC_QUEUE_LEN, sizeof(esp_a2d_audio_buff_t *));
+  if (s_dec_lock == NULL || s_dec_queue == NULL) {
+    return ESP_ERR_NO_MEM;
+  }
+  // Internal stack: the decoder is too busy for one in PSRAM.
+  if (xTaskCreatePinnedToCore(bt_dec_task, "bt_dec", DEC_TASK_STACK, NULL,
+                              DEC_TASK_PRIO, NULL, I2S_TASK_CORE) != pdPASS) {
+    return ESP_ERR_NO_MEM;
+  }
+  return ESP_OK;
+}
+
+// What this sink takes: AAC first, so a phone that has it uses it, then SBC.
+static void register_stream_endpoints(void) {
+  esp_a2d_mcc_t aac = {0};
+  aac.type = ESP_A2D_MCT_M24;
+  aac.cie.m24_info.drc = ESP_A2D_M24_CIE_DRC_NS;
+  aac.cie.m24_info.obj_type =
+      ESP_A2D_M24_CIE_OBJ_TYPE_2_AAC_LC | ESP_A2D_M24_CIE_OBJ_TYPE_4_AAC_LC;
+  aac.cie.m24_info.samp_freq1 =
+      ESP_A2D_M24_CIE_SF1_32K | ESP_A2D_M24_CIE_SF1_44K;
+  aac.cie.m24_info.samp_freq2 = ESP_A2D_M24_CIE_SF2_48K;
+  aac.cie.m24_info.ch = ESP_A2D_M24_CIE_CH_1 | ESP_A2D_M24_CIE_CH_2;
+  aac.cie.m24_info.vbr = ESP_A2D_M24_CIE_VBR_SUPPORT;
+  // Any bit rate (all bits set: the 23-bit field's maximum).
+  aac.cie.m24_info.br1 = 0x7F & ESP_A2D_M24_CIE_BR1_MSK;
+  aac.cie.m24_info.br2 = 0xFF & ESP_A2D_M24_CIE_BR2_MSK;
+  aac.cie.m24_info.br3 = 0xFF & ESP_A2D_M24_CIE_BR3_MSK;
+  esp_err_t err = esp_a2d_sink_register_stream_endpoint(0, &aac);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "AAC endpoint: %s", esp_err_to_name(err));
+  }
+
+  esp_a2d_mcc_t sbc = {0};
+  sbc.type = ESP_A2D_MCT_SBC;
+  sbc.cie.sbc_info.samp_freq = ESP_A2D_SBC_CIE_SF_16K | ESP_A2D_SBC_CIE_SF_32K |
+                               ESP_A2D_SBC_CIE_SF_44K | ESP_A2D_SBC_CIE_SF_48K;
+  sbc.cie.sbc_info.ch_mode =
+      ESP_A2D_SBC_CIE_CH_MODE_MONO | ESP_A2D_SBC_CIE_CH_MODE_DUAL_CHANNEL |
+      ESP_A2D_SBC_CIE_CH_MODE_STEREO | ESP_A2D_SBC_CIE_CH_MODE_JOINT_STEREO;
+  sbc.cie.sbc_info.block_len =
+      ESP_A2D_SBC_CIE_BLOCK_LEN_4 | ESP_A2D_SBC_CIE_BLOCK_LEN_8 |
+      ESP_A2D_SBC_CIE_BLOCK_LEN_12 | ESP_A2D_SBC_CIE_BLOCK_LEN_16;
+  sbc.cie.sbc_info.num_subbands =
+      ESP_A2D_SBC_CIE_NUM_SUBBANDS_4 | ESP_A2D_SBC_CIE_NUM_SUBBANDS_8;
+  sbc.cie.sbc_info.alloc_mthd =
+      ESP_A2D_SBC_CIE_ALLOC_MTHD_SNR | ESP_A2D_SBC_CIE_ALLOC_MTHD_LOUDNESS;
+  sbc.cie.sbc_info.min_bitpool = 2;
+  sbc.cie.sbc_info.max_bitpool =
+      250; // let the source pick (SBC XQ goes past 53)
+  err = esp_a2d_sink_register_stream_endpoint(1, &sbc);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "SBC endpoint: %s", esp_err_to_name(err));
+  }
+  err = esp_a2d_sink_register_audio_data_callback(bt_a2dp_audio_data_cb);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Audio data callback: %s", esp_err_to_name(err));
+  }
+}
+#endif // CONFIG_BT_A2DP_USE_EXTERNAL_CODEC
+
 /* ========================================================================== */
 /* A2DP event handler (runs in app task context) */
 /* ========================================================================== */
@@ -346,6 +603,14 @@ static void bt_a2dp_evt_handler(uint16_t event, void *param) {
       s_audio_started = false;
       s_avrc_playing = false;
 
+#ifdef CONFIG_BT_A2DP_USE_EXTERNAL_CODEC
+      // Before the ringbuffer goes: the decoder writes into it.
+      dec_drain_queue();
+      xSemaphoreTake(s_dec_lock, portMAX_DELAY);
+      dec_close_locked();
+      xSemaphoreGive(s_dec_lock);
+#endif
+
       // Stop BT playback
       i2s_task_stop();
 
@@ -376,6 +641,9 @@ static void bt_a2dp_evt_handler(uint16_t event, void *param) {
     } else {
       ESP_LOGI(TAG, "Audio stream stopped/suspended");
       s_audio_started = false;
+#ifdef CONFIG_BT_A2DP_USE_EXTERNAL_CODEC
+      dec_drain_queue();
+#endif
       playback_events_emit(PLAYBACK_SOURCE_BLUETOOTH, PLAYBACK_EVENT_PAUSED,
                            NULL);
     }
@@ -384,6 +652,11 @@ static void bt_a2dp_evt_handler(uint16_t event, void *param) {
 
   case ESP_A2D_AUDIO_CFG_EVT: {
     ESP_LOGI(TAG, "Audio codec configured, type=%d", a2d->audio_cfg.mcc.type);
+#ifdef CONFIG_BT_A2DP_USE_EXTERNAL_CODEC
+    s_sample_rate = mcc_sample_rate(&a2d->audio_cfg.mcc);
+    dec_configure(&a2d->audio_cfg.mcc);
+    audio_output_set_sample_rate(s_sample_rate);
+#else
     if (a2d->audio_cfg.mcc.type == ESP_A2D_MCT_SBC) {
       // Use the new struct-based CIE accessors
       uint8_t sf = a2d->audio_cfg.mcc.cie.sbc_info.samp_freq;
@@ -399,14 +672,32 @@ static void bt_a2dp_evt_handler(uint16_t event, void *param) {
       ESP_LOGI(TAG, "SBC sample rate: %" PRIu32 " Hz", s_sample_rate);
       audio_output_set_sample_rate(s_sample_rate);
     }
+#endif
     break;
   }
+
+#ifdef CONFIG_BT_A2DP_USE_EXTERNAL_CODEC
+  case ESP_A2D_SEP_REG_STATE_EVT:
+    if (a2d->a2d_sep_reg_stat.reg_state == ESP_A2D_SEP_REG_SUCCESS) {
+      ESP_LOGI(TAG, "Stream endpoint %d registered",
+               a2d->a2d_sep_reg_stat.seid);
+    } else {
+      ESP_LOGE(TAG, "Stream endpoint %d not registered: %d",
+               a2d->a2d_sep_reg_stat.seid, a2d->a2d_sep_reg_stat.reg_state);
+    }
+    break;
+#endif
 
   case ESP_A2D_PROF_STATE_EVT:
     ESP_LOGI(TAG, "A2DP profile %s",
              a2d->a2d_prof_stat.init_state == ESP_A2D_INIT_SUCCESS
                  ? "inited"
                  : "deinited");
+#ifdef CONFIG_BT_A2DP_USE_EXTERNAL_CODEC
+    if (a2d->a2d_prof_stat.init_state == ESP_A2D_INIT_SUCCESS) {
+      register_stream_endpoints();
+    }
+#endif
     break;
 
   default:
@@ -788,8 +1079,14 @@ static void bt_register_profiles(void) {
 
   // A2DP Sink
   esp_a2d_register_callback(bt_a2dp_cb);
+#ifdef CONFIG_BT_A2DP_USE_EXTERNAL_CODEC
+  // The stream endpoints follow once the profile reports itself up
+  // (ESP_A2D_PROF_STATE_EVT): until then registering them is refused.
+  esp_a2d_sink_init();
+#else
   esp_a2d_sink_register_data_callback(bt_a2dp_data_cb);
   esp_a2d_sink_init();
+#endif
 }
 
 // Deregister the profiles before suspending so their L2CAP PSMs (0x0019 AVDTP,
@@ -915,6 +1212,14 @@ esp_err_t bt_a2dp_sink_init(const char *device_name,
   // stack-up profile registration (bt_register_profiles) applies it.
   snprintf(s_device_name, sizeof(s_device_name), "%s", device_name);
   esp_bt_gap_set_device_name(device_name);
+
+#ifdef CONFIG_BT_A2DP_USE_EXTERNAL_CODEC
+  err = dec_init();
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to start the A2DP decoder");
+    return err;
+  }
+#endif
 
   // Create the BT app task and event queue
   s_bt_task_queue = xQueueCreate(BT_TASK_QLEN, sizeof(bt_app_msg_t));
