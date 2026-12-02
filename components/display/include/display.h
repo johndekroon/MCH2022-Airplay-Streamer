@@ -5,6 +5,8 @@
 
 #include "sdkconfig.h"
 
+#include <stdbool.h>
+
 /**
  * OLED display module - Shows track metadata, playback position &
  * progress bar. Registers as an RTSP event observer to receive metadata
@@ -26,6 +28,19 @@ typedef enum {
   DISPLAY_HINT_ACTIVITY,         ///< a button was used
 } display_hint_t;
 
+/** The buttons a board offers a display that has menus of its own. */
+typedef enum {
+  DISPLAY_IN_UP,
+  DISPLAY_IN_DOWN,
+  DISPLAY_IN_LEFT,
+  DISPLAY_IN_RIGHT,
+  DISPLAY_IN_A,      ///< open, choose
+  DISPLAY_IN_B,      ///< back
+  DISPLAY_IN_MENU,   ///< open or close the menu
+  DISPLAY_IN_SELECT, ///< a second function, e.g. About
+  DISPLAY_IN_START,  ///< e.g. save
+} display_input_t;
+
 #ifdef CONFIG_DISPLAY_ENABLED
 
 /**
@@ -45,6 +60,14 @@ void display_init(void *bus);
  */
 void display_hint(display_hint_t hint);
 
+/**
+ * Offer a button press to the display. True if it took it (a menu is open,
+ * or the press opened one), and the board then does nothing else with it.
+ * False for drivers without menus. @p repeat is 0 for a press and n for the
+ * nth repeat of a held button, so a slider can speed up.
+ */
+bool display_input(display_input_t in, int repeat);
+
 #else
 
 static inline void display_init(void *bus) {
@@ -53,6 +76,12 @@ static inline void display_init(void *bus) {
 
 static inline void display_hint(display_hint_t hint) {
   (void)hint;
+}
+
+static inline bool display_input(display_input_t in, int repeat) {
+  (void)in;
+  (void)repeat;
+  return false;
 }
 
 #endif

@@ -13,4 +13,11 @@ typedef int display_stub_unused;
 __attribute__((weak)) void display_hint(display_hint_t hint) {
   (void)hint;
 }
+
+// And those with menus define display_input().
+__attribute__((weak)) bool display_input(display_input_t in, int repeat) {
+  (void)in;
+  (void)repeat;
+  return false;
+}
 #endif
