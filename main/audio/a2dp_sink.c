@@ -1455,6 +1455,16 @@ static void send_passthrough(uint8_t key_code) {
   esp_avrc_ct_send_passthrough_cmd(0, key_code, ESP_AVRC_PT_CMD_STATE_RELEASED);
 }
 
+void bt_a2dp_sink_set_name(const char *device_name) {
+  snprintf(s_device_name, sizeof(s_device_name), "%s", device_name);
+  // While suspended the stack is down; bt_register_profiles() applies the
+  // name when it comes back.
+  if (!s_bt_suspended &&
+      esp_bluedroid_get_status() == ESP_BLUEDROID_STATUS_ENABLED) {
+    esp_bt_gap_set_device_name(s_device_name);
+  }
+}
+
 bool bt_a2dp_sink_pairing_pending(uint32_t *number) {
   portENTER_CRITICAL(&s_pair_lock);
   const bool pending = s_pair_pending;

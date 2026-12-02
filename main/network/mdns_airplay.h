@@ -25,6 +25,13 @@ void mdns_airplay_init(void);
  */
 void mdns_airplay_refresh(void);
 
+/**
+ * Advertise the device name from settings now: the host name and the
+ * _airplay and _raop instance names, so senders list the new name without
+ * a restart.
+ */
+void mdns_airplay_rename(void);
+
 typedef struct {
   uint32_t queued[3];  ///< accepted: received packets, sends, system events
   uint32_t dropped[3]; ///< the same, dropped on a full queue
