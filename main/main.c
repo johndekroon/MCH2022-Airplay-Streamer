@@ -431,11 +431,15 @@ void app_main(void) {
 
   // Initialize NVS
   esp_err_t ret = nvs_flash_init();
+#ifndef CONFIG_APP_IN_APPFS
+  // As an AppFS app the NVS partition is the launcher's too (its Wi-Fi
+  // network, settings, factory-test state): it is never ours to erase.
   if (ret == ESP_ERR_NVS_NO_FREE_PAGES ||
       ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
     ESP_ERROR_CHECK(nvs_flash_erase());
     ret = nvs_flash_init();
   }
+#endif
   ESP_ERROR_CHECK(ret);
   ESP_ERROR_CHECK(settings_init());
 #ifdef CONFIG_DAC_TAS57XX

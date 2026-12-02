@@ -112,9 +112,20 @@ menu "Airplay ESP Configuration"
         endmenu
     endmenu
 
+    config APP_IN_APPFS
+        bool "Runs as an app from a launcher's AppFS"
+        default n
+        help
+            The firmware is started by another firmware's bootloader from an
+            AppFS partition (the MCH2022 badge's launcher) instead of from an
+            app partition of its own. The partition table belongs to the
+            launcher, so there are no OTA updates (ESP-IDF's OTA calls cannot
+            find a running app partition and would abort), and the app returns
+            to the launcher with a restart.
+
     config WEB_UI_EMBEDDED
         bool "Build the web UI into the firmware"
-        default y if BOARD_FLOW3R
+        default y if BOARD_FLOW3R || APP_IN_APPFS
         default n
         help
             Serve the web pages from the firmware image instead of the SPIFFS

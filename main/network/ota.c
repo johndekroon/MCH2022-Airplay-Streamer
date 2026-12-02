@@ -206,6 +206,11 @@ static esp_err_t ota_streaming(httpd_req_t *req) {
 }
 
 bool ota_supported(void) {
+#ifdef CONFIG_APP_IN_APPFS
+  // The launcher owns the partition table and its OTA slots; updates come
+  // from the launcher's app store instead.
+  return false;
+#endif
   if (esp_partition_find_first(ESP_PARTITION_TYPE_DATA,
                                ESP_PARTITION_SUBTYPE_DATA_OTA, NULL) == NULL) {
     return false;
