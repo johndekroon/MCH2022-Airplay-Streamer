@@ -719,6 +719,77 @@ static void bt_a2dp_cb(esp_a2d_cb_event_t event, esp_a2d_cb_param_t *param) {
 /* AVRCP Controller — get metadata from source device                         */
 /* ========================================================================== */
 
+// Cover art (AVRCP 1.6): an OBEX connection to the phone's image server,
+// opened when its target says it has one. Each track's metadata names an
+// image handle; its linked thumbnail, a 200x200 JPEG, arrives in pieces and
+// goes to the display whole, as AirPlay's artwork does. Only in builds that
+// show artwork.
+#if defined(CONFIG_BT_AVRCP_CT_COVER_ART_ENABLED) && \
+    defined(CONFIG_ENABLE_AIRPLAY_ARTWORK)
+#define BT_COVER_ART 1
+#define CA_MAX_BYTES (96 * 1024) // a thumbnail is ~10-30 KB
+
+static bool s_ca_connected;
+static char s_ca_handle[ESP_AVRC_CA_IMAGE_HANDLE_LEN + 1];  // the track's
+static char s_ca_fetched[ESP_AVRC_CA_IMAGE_HANDLE_LEN + 1]; // last asked for
+static uint8_t *s_ca_buf;
+static size_t s_ca_len;
+static bool s_ca_overflow;
+
+static void ca_fetch(void) {
+  if (!s_ca_connected || !s_ca_handle[0] ||
+      strcmp(s_ca_handle, s_ca_fetched) == 0) {
+    return;
+  }
+  memcpy(s_ca_fetched, s_ca_handle, sizeof(s_ca_fetched));
+  s_ca_len = 0;
+  s_ca_overflow = false;
+  if (esp_avrc_ct_cover_art_get_linked_thumbnail((uint8_t *)s_ca_handle) !=
+      ESP_OK) {
+    s_ca_fetched[0] = '\0';
+  }
+}
+
+static void ca_data(const esp_avrc_ct_cb_param_t *rc) {
+  const uint8_t *data = rc->cover_art_data.p_data;
+  const size_t len = rc->cover_art_data.data_len;
+  if (rc->cover_art_data.status != ESP_BT_STATUS_SUCCESS) {
+    ESP_LOGW(TAG, "Cover art: transfer failed (%d)", rc->cover_art_data.status);
+    s_ca_len = 0;
+    return;
+  }
+  if (!s_ca_buf) {
+    s_ca_buf = heap_caps_malloc(CA_MAX_BYTES, MALLOC_CAP_SPIRAM);
+  }
+  if (data && len > 0 && s_ca_buf && !s_ca_overflow) {
+    if (s_ca_len + len <= CA_MAX_BYTES) {
+      memcpy(s_ca_buf + s_ca_len, data, len);
+      s_ca_len += len;
+    } else {
+      s_ca_overflow = true;
+    }
+  }
+  if (rc->cover_art_data.final) {
+    if (s_ca_len > 0 && !s_ca_overflow) {
+      ESP_LOGI(TAG, "Cover art: %u bytes", (unsigned)s_ca_len);
+      playback_events_artwork(PLAYBACK_SOURCE_BLUETOOTH, s_ca_buf, s_ca_len,
+                              "image/jpeg");
+    }
+    s_ca_len = 0;
+  }
+}
+#endif
+
+#ifdef BT_COVER_ART
+#define METADATA_ATTRS                                                         \
+  (ESP_AVRC_MD_ATTR_TITLE | ESP_AVRC_MD_ATTR_ARTIST | ESP_AVRC_MD_ATTR_ALBUM | \
+   ESP_AVRC_MD_ATTR_GENRE | ESP_AVRC_MD_ATTR_COVER_ART)
+#else
+#define METADATA_ATTRS                                                         \
+  (ESP_AVRC_MD_ATTR_TITLE | ESP_AVRC_MD_ATTR_ARTIST | ESP_AVRC_MD_ATTR_ALBUM | \
+   ESP_AVRC_MD_ATTR_GENRE)
+#endif
+
 static void bt_avrc_ct_evt_handler(uint16_t event, void *param) {
   esp_avrc_ct_cb_param_t *rc = (esp_avrc_ct_cb_param_t *)param;
   static playback_event_data_t meta_data;
@@ -727,11 +798,15 @@ static void bt_avrc_ct_evt_handler(uint16_t event, void *param) {
   case ESP_AVRC_CT_CONNECTION_STATE_EVT:
     ESP_LOGI(TAG, "AVRC CT %s",
              rc->conn_stat.connected ? "connected" : "disconnected");
+#ifdef BT_COVER_ART
+    if (!rc->conn_stat.connected) {
+      s_ca_connected = false;
+      s_ca_handle[0] = s_ca_fetched[0] = '\0';
+    }
+#endif
     if (rc->conn_stat.connected) {
       // Request track metadata
-      esp_avrc_ct_send_metadata_cmd(
-          0, ESP_AVRC_MD_ATTR_TITLE | ESP_AVRC_MD_ATTR_ARTIST |
-                 ESP_AVRC_MD_ATTR_ALBUM | ESP_AVRC_MD_ATTR_GENRE);
+      esp_avrc_ct_send_metadata_cmd(0, METADATA_ATTRS);
       // Request current play status (duration + position + play state)
       esp_avrc_ct_send_get_play_status_cmd(0);
       // Register for notifications: track change, play status, position
@@ -756,6 +831,15 @@ static void bt_avrc_ct_evt_handler(uint16_t event, void *param) {
       free(text);
       break;
     }
+
+#ifdef BT_COVER_ART
+    if (attr_id == ESP_AVRC_MD_ATTR_COVER_ART) {
+      snprintf(s_ca_handle, sizeof(s_ca_handle), "%.*s", len, (char *)text);
+      ca_fetch();
+      free(text);
+      break;
+    }
+#endif
 
     // Build metadata event for display
     char *dst = NULL;
@@ -834,11 +918,12 @@ static void bt_avrc_ct_evt_handler(uint16_t event, void *param) {
       ESP_LOGI(TAG, "Track changed");
       // Clear old metadata so stale fields don't persist
       memset(&meta_data, 0, sizeof(meta_data));
+#ifdef BT_COVER_ART
+      s_ca_handle[0] = '\0';
+#endif
 
       // Request new metadata and play status
-      esp_avrc_ct_send_metadata_cmd(
-          0, ESP_AVRC_MD_ATTR_TITLE | ESP_AVRC_MD_ATTR_ARTIST |
-                 ESP_AVRC_MD_ATTR_ALBUM | ESP_AVRC_MD_ATTR_GENRE);
+      esp_avrc_ct_send_metadata_cmd(0, METADATA_ATTRS);
       esp_avrc_ct_send_get_play_status_cmd(0);
       // Re-register for track change
       esp_avrc_ct_send_register_notification_cmd(1, ESP_AVRC_RN_TRACK_CHANGE,
@@ -878,6 +963,34 @@ static void bt_avrc_ct_evt_handler(uint16_t event, void *param) {
     }
     break;
 
+#ifdef BT_COVER_ART
+  case ESP_AVRC_CT_REMOTE_FEATURES_EVT:
+    if ((rc->rmt_feats.tg_feat_flag & ESP_AVRC_FEAT_FLAG_TG_COVER_ART) &&
+        !s_ca_connected) {
+      esp_avrc_ct_cover_art_connect(ESP_AVRC_CA_MTU_MAX);
+    }
+    break;
+
+  case ESP_AVRC_CT_COVER_ART_STATE_EVT:
+    s_ca_connected = rc->cover_art_state.state == ESP_AVRC_COVER_ART_CONNECTED;
+    ESP_LOGI(TAG, "Cover art %s",
+             s_ca_connected ? "connected" : "disconnected");
+    if (s_ca_connected) {
+      // The target names image handles only once this connection is up:
+      // ask again for the track's.
+      esp_avrc_ct_send_metadata_cmd(4, METADATA_ATTRS);
+      ca_fetch();
+    } else {
+      s_ca_fetched[0] = '\0';
+    }
+    break;
+
+  case ESP_AVRC_CT_COVER_ART_DATA_EVT:
+    ca_data(rc);
+    free(rc->cover_art_data.p_data);
+    break;
+#endif
+
   default:
     break;
   }
@@ -909,12 +1022,35 @@ static void bt_avrc_ct_cb(esp_avrc_ct_cb_event_t event,
     }
     local.meta_rsp.attr_text = copy;
   }
+#ifdef BT_COVER_ART
+  // The same for a piece of cover art.
+  if (event == ESP_AVRC_CT_COVER_ART_DATA_EVT) {
+    uint8_t *copy = NULL;
+    if (param->cover_art_data.p_data && param->cover_art_data.data_len > 0) {
+      copy = malloc(param->cover_art_data.data_len);
+      if (copy) {
+        memcpy(copy, param->cover_art_data.p_data,
+               param->cover_art_data.data_len);
+      }
+    }
+    local.cover_art_data.p_data = copy;
+    if (!copy) {
+      local.cover_art_data.data_len = 0;
+    }
+  }
+#endif
 
   // Not dispatched: the copy is still ours.
   if (!bt_app_work_dispatch(bt_avrc_ct_evt_handler, (uint16_t)event, &local,
-                            sizeof(esp_avrc_ct_cb_param_t)) &&
-      event == ESP_AVRC_CT_METADATA_RSP_EVT) {
-    free(local.meta_rsp.attr_text);
+                            sizeof(esp_avrc_ct_cb_param_t))) {
+    if (event == ESP_AVRC_CT_METADATA_RSP_EVT) {
+      free(local.meta_rsp.attr_text);
+    }
+#ifdef BT_COVER_ART
+    if (event == ESP_AVRC_CT_COVER_ART_DATA_EVT) {
+      free(local.cover_art_data.p_data);
+    }
+#endif
   }
 }
 
