@@ -90,8 +90,8 @@ if(CONFIG_AURACAST_SINK)
     list(APPEND SRC_FILES "audio/auracast_sink.c")
 endif()
 
-# W5500 SPI Ethernet
-if(CONFIG_ETH_W5500_ENABLED)
+# Ethernet: W5500 on SPI, or QEMU's OpenCores MAC for emulator builds
+if(CONFIG_ETH_W5500_ENABLED OR CONFIG_ETH_USE_OPENETH)
     list(APPEND SRC_FILES "network/ethernet.c")
 endif()
 

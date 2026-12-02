@@ -1430,7 +1430,7 @@ static esp_err_t system_info_handler(httpd_req_t *req) {
   cJSON_AddStringToObject(info, "device_name", device_name);
   cJSON_AddBoolToObject(info, "wifi_connected", wifi_connected);
   cJSON_AddBoolToObject(info, "eth_connected", eth_connected);
-#ifdef CONFIG_ETH_W5500_ENABLED
+#if defined(CONFIG_ETH_W5500_ENABLED) || defined(CONFIG_ETH_USE_OPENETH)
   cJSON_AddBoolToObject(info, "eth_supported", true);
 #else
   cJSON_AddBoolToObject(info, "eth_supported", false);

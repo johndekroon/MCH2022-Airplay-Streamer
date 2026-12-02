@@ -3,7 +3,7 @@
 
 #include "sdkconfig.h"
 
-#ifdef CONFIG_ETH_W5500_ENABLED
+#if defined(CONFIG_ETH_W5500_ENABLED) || defined(CONFIG_ETH_USE_OPENETH)
 
 #include "ethernet.h"
 
@@ -22,6 +22,7 @@
 #include "board_utils.h"
 #include "iot_board.h"
 
+#ifdef CONFIG_ETH_W5500_ENABLED
 // The W5500 MAC/PHY driver moved out of esp_eth into its own managed
 // component (espressif/w5500) in ESP-IDF 6.0, which also split
 // eth_w5500_config_t's fields into a nested .base member.
@@ -33,6 +34,7 @@
 #include "esp_eth_mac_spi.h"
 #define W5500_BASE(cfg) (cfg)
 #endif
+#endif // CONFIG_ETH_W5500_ENABLED || CONFIG_ETH_USE_OPENETH
 
 #include <string.h>
 
@@ -82,38 +84,9 @@ static void eth_got_ip_handler(void *arg, esp_event_base_t event_base,
   }
 }
 
-esp_err_t ethernet_init(void) {
-  if (s_eth_handle != NULL) {
-    ESP_LOGW(TAG, "Ethernet already initialized");
-    return ESP_OK;
-  }
-
-  // Verify SPI bus is ready (board.c must have initialized it)
-  if (iot_board_get_handle(BOARD_SPI_ETH_ID) == NULL) {
-    ESP_LOGE(TAG, "SPI bus not initialized — cannot init W5500");
-    return ESP_ERR_INVALID_STATE;
-  }
-
-  // Ensure netif and event loop are initialized
-  esp_err_t ret = esp_netif_init();
-  if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
-    return ret;
-  }
-  ret = esp_event_loop_create_default();
-  if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
-    return ret;
-  }
-
-  // Register event handlers
-  ESP_ERROR_CHECK(esp_event_handler_register(ETH_EVENT, ESP_EVENT_ANY_ID,
-                                             &eth_event_handler, NULL));
-  ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_ETH_GOT_IP,
-                                             &eth_got_ip_handler, NULL));
-
-  // Create default ethernet netif
-  esp_netif_config_t netif_cfg = ESP_NETIF_DEFAULT_ETH();
-  s_eth_netif = esp_netif_new(&netif_cfg);
-
+#ifdef CONFIG_ETH_W5500_ENABLED
+// W5500 on the board's SPI bus.
+static esp_err_t new_mac_phy(esp_eth_mac_t **out_mac, esp_eth_phy_t **out_phy) {
   // Hardware reset the W5500 before SPI communication
 #if BOARD_ETH_RST_GPIO >= 0
   gpio_config_t rst_cfg = {
@@ -156,8 +129,6 @@ esp_err_t ethernet_init(void) {
   esp_eth_mac_t *mac = esp_eth_mac_new_w5500(&w5500_config, &mac_config);
   if (mac == NULL) {
     ESP_LOGE(TAG, "Failed to create W5500 MAC");
-    esp_netif_destroy(s_eth_netif);
-    s_eth_netif = NULL;
     return ESP_FAIL;
   }
 
@@ -168,9 +139,82 @@ esp_err_t ethernet_init(void) {
   if (phy == NULL) {
     ESP_LOGE(TAG, "Failed to create W5500 PHY");
     mac->del(mac);
+    return ESP_FAIL;
+  }
+
+  *out_mac = mac;
+  *out_phy = phy;
+  ESP_LOGI(TAG, "W5500 (CS=%d, INT=%d, RST=%d)", BOARD_ETH_CS_GPIO,
+           BOARD_ETH_INT_GPIO, BOARD_ETH_RST_GPIO);
+  return ESP_OK;
+}
+#else
+// The OpenCores Ethernet MAC that QEMU emulates (-nic user,model=open_eth),
+// with its own PHY: for testing the firmware in an emulator.
+static esp_err_t new_mac_phy(esp_eth_mac_t **out_mac, esp_eth_phy_t **out_phy) {
+  eth_mac_config_t mac_config = ETH_MAC_DEFAULT_CONFIG();
+  mac_config.rx_task_stack_size = 4096;
+  esp_eth_mac_t *mac = esp_eth_mac_new_openeth(&mac_config);
+  if (mac == NULL) {
+    ESP_LOGE(TAG, "Failed to create OpenETH MAC");
+    return ESP_FAIL;
+  }
+  eth_phy_config_t phy_config = ETH_PHY_DEFAULT_CONFIG();
+  phy_config.autonego_timeout_ms = 100;
+  esp_eth_phy_t *phy = esp_eth_phy_new_generic(&phy_config);
+  if (phy == NULL) {
+    ESP_LOGE(TAG, "Failed to create OpenETH PHY");
+    mac->del(mac);
+    return ESP_FAIL;
+  }
+  *out_mac = mac;
+  *out_phy = phy;
+  ESP_LOGI(TAG, "OpenCores Ethernet (emulator)");
+  return ESP_OK;
+}
+#endif
+
+esp_err_t ethernet_init(void) {
+  if (s_eth_handle != NULL) {
+    ESP_LOGW(TAG, "Ethernet already initialized");
+    return ESP_OK;
+  }
+
+#ifdef CONFIG_ETH_W5500_ENABLED
+  // Verify SPI bus is ready (board.c must have initialized it)
+  if (iot_board_get_handle(BOARD_SPI_ETH_ID) == NULL) {
+    ESP_LOGE(TAG, "SPI bus not initialized — cannot init W5500");
+    return ESP_ERR_INVALID_STATE;
+  }
+#endif
+
+  // Ensure netif and event loop are initialized
+  esp_err_t ret = esp_netif_init();
+  if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
+    return ret;
+  }
+  ret = esp_event_loop_create_default();
+  if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
+    return ret;
+  }
+
+  // Register event handlers
+  ESP_ERROR_CHECK(esp_event_handler_register(ETH_EVENT, ESP_EVENT_ANY_ID,
+                                             &eth_event_handler, NULL));
+  ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_ETH_GOT_IP,
+                                             &eth_got_ip_handler, NULL));
+
+  // Create default ethernet netif
+  esp_netif_config_t netif_cfg = ESP_NETIF_DEFAULT_ETH();
+  s_eth_netif = esp_netif_new(&netif_cfg);
+
+  esp_eth_mac_t *mac = NULL;
+  esp_eth_phy_t *phy = NULL;
+  ret = new_mac_phy(&mac, &phy);
+  if (ret != ESP_OK) {
     esp_netif_destroy(s_eth_netif);
     s_eth_netif = NULL;
-    return ESP_FAIL;
+    return ret;
   }
 
   // Install Ethernet driver
@@ -185,7 +229,8 @@ esp_err_t ethernet_init(void) {
     return ret;
   }
 
-  // W5500 has no factory MAC — derive one from the ESP32's base MAC
+  // Neither the W5500 nor the emulated MAC has a factory address: derive one
+  // from the ESP32's base MAC
   uint8_t eth_mac[6];
   esp_read_mac(eth_mac, ESP_MAC_ETH);
   esp_eth_ioctl(s_eth_handle, ETH_CMD_S_MAC_ADDR, eth_mac);
@@ -208,8 +253,7 @@ esp_err_t ethernet_init(void) {
     return ret;
   }
 
-  ESP_LOGI(TAG, "W5500 Ethernet initialized (CS=%d, INT=%d, RST=%d)",
-           BOARD_ETH_CS_GPIO, BOARD_ETH_INT_GPIO, BOARD_ETH_RST_GPIO);
+  ESP_LOGI(TAG, "Ethernet initialized");
   return ESP_OK;
 }
 
@@ -265,4 +309,4 @@ void ethernet_get_mac_str(char *mac_str, size_t len) {
   }
 }
 
-#endif // CONFIG_ETH_W5500_ENABLED
+#endif // CONFIG_ETH_W5500_ENABLED || CONFIG_ETH_USE_OPENETH
