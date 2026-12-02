@@ -74,6 +74,29 @@ int playback_events_register(playback_event_callback_t callback,
   return rc;
 }
 
+static playback_artwork_callback_t s_artwork_cb;
+static void *s_artwork_user;
+
+void playback_events_set_artwork_handler(playback_artwork_callback_t callback,
+                                         void *user_data) {
+  taskENTER_CRITICAL(&s_mux);
+  s_artwork_cb = callback;
+  s_artwork_user = user_data;
+  taskEXIT_CRITICAL(&s_mux);
+}
+
+void playback_events_artwork(playback_source_t source, const uint8_t *data,
+                             size_t len, const char *mime) {
+  taskENTER_CRITICAL(&s_mux);
+  const bool mine = s_active == source || s_active == PLAYBACK_SOURCE_NONE;
+  playback_artwork_callback_t cb = s_artwork_cb;
+  void *user = s_artwork_user;
+  taskEXIT_CRITICAL(&s_mux);
+  if (mine && cb) {
+    cb(source, data, len, mime, user);
+  }
+}
+
 void playback_events_unregister(playback_event_callback_t callback) {
   taskENTER_CRITICAL(&s_mux);
   for (int i = 0; i < listener_count; i++) {

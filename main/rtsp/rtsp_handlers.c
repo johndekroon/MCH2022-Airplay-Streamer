@@ -43,7 +43,14 @@
 static const char *TAG = "rtsp_handlers";
 
 uint64_t airplay_features(void) {
-  return settings_airplay_v1() ? UINT64_C(0x5C4A00) : UINT64_C(0x1C340405C4A00);
+  uint64_t features =
+      settings_airplay_v1() ? UINT64_C(0x5C4A00) : UINT64_C(0x1C340405C4A00);
+#ifdef CONFIG_ENABLE_AIRPLAY_ARTWORK
+  // Bit 15, "metadata: artwork": without it an AirPlay 2 sender sends text
+  // and progress but never the cover, whatever the md txt record says.
+  features |= UINT64_C(1) << 15;
+#endif
+  return features;
 }
 
 // ============================================================================
@@ -1686,9 +1693,11 @@ static void handle_set_parameter(int socket, rtsp_conn_t *conn,
   } else if (strstr(req->content_type, "image/jpeg") ||
              strstr(req->content_type, "image/png")) {
 #ifdef CONFIG_ENABLE_AIRPLAY_ARTWORK
-    // Artwork - log and flag in metadata
+    // Artwork: flag it in the metadata and hand the image to the display.
     ESP_LOGI(TAG, "Received artwork: %s (%zu bytes)", req->content_type,
              body_len);
+    playback_events_artwork(PLAYBACK_SOURCE_AIRPLAY, body, body_len,
+                            req->content_type);
     event_data.metadata.has_artwork = true;
     has_metadata = true;
 #else

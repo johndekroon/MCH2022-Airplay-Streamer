@@ -96,6 +96,24 @@ int playback_events_register(playback_event_callback_t callback,
 void playback_events_unregister(playback_event_callback_t callback);
 
 /**
+ * Cover art as the sender sent it (a JPEG or PNG; len 0 clears it). The data
+ * is only valid during the call, so a handler copies what it keeps, and it
+ * runs on the sender's task (RTSP), so it should not dawdle.
+ */
+typedef void (*playback_artwork_callback_t)(playback_source_t source,
+                                            const uint8_t *data, size_t len,
+                                            const char *mime, void *user_data);
+
+/** The one handler for cover art (NULL: none), typically a display. */
+void playback_events_set_artwork_handler(playback_artwork_callback_t callback,
+                                         void *user_data);
+
+/** Pass cover art on, like metadata only from the input that has the
+ *  display. */
+void playback_events_artwork(playback_source_t source, const uint8_t *data,
+                             size_t len, const char *mime);
+
+/**
  * Report a state change for one input.
  *
  * Listeners are only called when this changes the aggregate: the second input
