@@ -106,6 +106,9 @@ jobs:
       - name: Test the EQ page draws the filters the firmware designs
         run: python3 tests/bq_page/run.py
 
+      - name: Test which AP a Wi-Fi reconnect locks to
+        run: python3 tests/wifi_reconnect/run.py
+
   lint-check:
     needs: changes
     if: needs.changes.outputs.code == 'true'

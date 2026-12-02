@@ -43,6 +43,12 @@ static bool s_bssid_set = false;
 // (load balancing, a minimum signal level) that its neighbour accepts.
 static uint8_t s_rejected_bssid[6];
 static bool s_rejected_set = false;
+// An AP that did not answer is not one that refused: a frame lost to a weak
+// signal or a busy channel looks the same. It only counts as a refusal after
+// this many such attempts in a row.
+#define UNANSWERED_LIMIT 2
+static uint8_t s_unanswered_bssid[6];
+static int s_unanswered = 0;
 static esp_timer_handle_t s_retry_timer = NULL;
 
 // Saved AP config from init, used to re-enable AP without duplication
@@ -138,6 +144,45 @@ static void enable_ap_mode(void) {
   }
 }
 
+static bool reason_is_refusal(uint16_t reason) {
+  switch (reason) {
+  case WIFI_REASON_AUTH_FAIL:     // a non-zero status in the auth response
+  case WIFI_REASON_ASSOC_FAIL:    // the same in the association response
+  case WIFI_REASON_ASSOC_TOOMANY: // the AP is full
+    return true;
+  default:
+    return false;
+  }
+}
+
+static bool reason_is_unanswered(uint16_t reason) {
+  // The auth or association request got no response in time (the second
+  // also follows a comeback request the AP never honoured).
+  return reason == WIFI_REASON_AUTH_EXPIRE ||
+         reason == WIFI_REASON_DISASSOC_DUE_TO_INACTIVITY;
+}
+
+// Decide whether the AP we were locked to should be passed over next time.
+static void note_failed_attempt(const uint8_t *bssid, uint16_t reason) {
+  if (reason_is_refusal(reason)) {
+    s_unanswered = 0;
+  } else if (reason_is_unanswered(reason)) {
+    if (s_unanswered == 0 ||
+        memcmp(s_unanswered_bssid, bssid, sizeof(s_unanswered_bssid)) != 0) {
+      memcpy(s_unanswered_bssid, bssid, sizeof(s_unanswered_bssid));
+      s_unanswered = 0;
+    }
+    if (++s_unanswered < UNANSWERED_LIMIT) {
+      return;
+    }
+    s_unanswered = 0;
+  } else {
+    return;
+  }
+  memcpy(s_rejected_bssid, bssid, sizeof(s_rejected_bssid));
+  s_rejected_set = true;
+}
+
 static void event_handler(void *arg, esp_event_base_t event_base,
                           int32_t event_id, void *event_data) {
   if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_START) {
@@ -152,10 +197,8 @@ static void event_handler(void *arg, esp_event_base_t event_base,
         (wifi_event_sta_disconnected_t *)event_data;
     ESP_LOGI(TAG, "Disconnected from AP, reason: %d", disconnected->reason);
 
-    if (s_bssid_set && (disconnected->reason == WIFI_REASON_ASSOC_FAIL ||
-                        disconnected->reason == WIFI_REASON_AUTH_EXPIRE)) {
-      memcpy(s_rejected_bssid, disconnected->bssid, sizeof(s_rejected_bssid));
-      s_rejected_set = true;
+    if (s_bssid_set) {
+      note_failed_attempt(disconnected->bssid, disconnected->reason);
     }
 
     s_retry_num++;
@@ -181,6 +224,7 @@ static void event_handler(void *arg, esp_event_base_t event_base,
     ip_event_got_ip_t *event = (ip_event_got_ip_t *)event_data;
     ESP_LOGI(TAG, "Got IP: " IPSTR, IP2STR(&event->ip_info.ip));
     s_retry_num = 0;
+    s_unanswered = 0;
     s_sta_connected = true;
     esp_timer_stop(s_retry_timer);
     xEventGroupSetBits(s_wifi_event_group, WIFI_CONNECTED_BIT);

@@ -183,9 +183,13 @@ if(CONFIG_WEB_UI_EMBEDDED)
 endif()
 
 # Counts what the mDNS component queues and drops (mdns_airplay_diag()): it
-# drops silently when its action queue is full.
+# drops silently when its action queue is full. Also counts its service timer
+# runs, and reads its responder state through the private headers.
 target_link_libraries(${COMPONENT_LIB} INTERFACE
-                      "-Wl,--wrap=mdns_priv_queue_action")
+                      "-Wl,--wrap=mdns_priv_queue_action"
+                      "-Wl,--wrap=mdns_priv_send_packets")
+idf_component_get_property(mdns_dir espressif__mdns COMPONENT_DIR)
+target_include_directories(${COMPONENT_LIB} PRIVATE "${mdns_dir}/private_include")
 
 # Enable function wrapping for abort() to intercept panics and mute GPIO
 if(CONFIG_BOARD_SQUEEZEAMP_COMMON)

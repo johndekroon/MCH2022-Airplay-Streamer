@@ -40,6 +40,11 @@ typedef struct {
   uint32_t stack_free; ///< its stack high-water mark, bytes
   bool sta_ready;      ///< the Wi-Fi interface has an IPv4 pcb
   bool sta_off;        ///< and its responder state is off
+  // Per protocol (IPv4, IPv6) of the Wi-Fi interface: 0 off, 1 probing,
+  // 2 probing with no probe running, 3 announcing or answering.
+  int pcb[2];
+  int32_t next_tx_ms[2]; ///< until its next scheduled send, INT32_MIN: none
+  uint32_t timer_ticks;  ///< service timer runs, 10 a second when healthy
 } mdns_airplay_diag_t;
 
 /**

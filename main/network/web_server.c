@@ -1461,6 +1461,16 @@ static esp_err_t system_info_handler(httpd_req_t *req) {
   cJSON_AddNumberToObject(mj, "stack_free", md.stack_free);
   cJSON_AddBoolToObject(mj, "sta_ready", md.sta_ready);
   cJSON_AddBoolToObject(mj, "sta_off", md.sta_off);
+  cJSON *pcbs = cJSON_AddArrayToObject(mj, "pcb");
+  for (int i = 0; i < 2; i++) {
+    cJSON *pj = cJSON_CreateObject();
+    cJSON_AddNumberToObject(pj, "state", md.pcb[i]);
+    if (md.next_tx_ms[i] != INT32_MIN) {
+      cJSON_AddNumberToObject(pj, "next_tx_ms", md.next_tx_ms[i]);
+    }
+    cJSON_AddItemToArray(pcbs, pj);
+  }
+  cJSON_AddNumberToObject(mj, "timer_ticks", md.timer_ticks);
 
   // WiFi link diagnostics (only meaningful when associated as STA)
   if (wifi_connected) {

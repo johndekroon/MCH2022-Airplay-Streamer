@@ -332,7 +332,6 @@ static void on_airplay_activity(bool active) {
       vTaskDelay(pdMS_TO_TICKS(10) ? pdMS_TO_TICKS(10) : 1);
     }
     audio_output_start();
-    playback_control_set_source(PLAYBACK_SOURCE_AIRPLAY);
   } else {
     auracast_sink_block(AURACAST_BLOCK_AIRPLAY, active);
     if (active) {
@@ -347,6 +346,13 @@ static void on_airplay_activity(bool active) {
     on_airplay_audio_active(active);
   }
 #endif
+  // A session owns the controls whatever the source was left at. A broadcast
+  // that ended while AirPlay sat idle fell back to no source, and the volume
+  // buttons then missed the session's level, which on a DAC without volume
+  // control of its own is the only one that scales the samples.
+  if (active && playback_control_get_source() != PLAYBACK_SOURCE_AIRPLAY) {
+    playback_control_set_source(PLAYBACK_SOURCE_AIRPLAY);
+  }
 }
 #endif
 

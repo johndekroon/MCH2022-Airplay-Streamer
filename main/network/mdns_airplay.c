@@ -8,6 +8,12 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "mdns.h"
+#include "mdns_netif.h"
+#include "mdns_networking.h"
+#include "mdns_pcb.h"
+#include "mdns_private.h"
+#include "mdns_send.h"
+#include "mdns_service.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -256,11 +262,17 @@ void mdns_airplay_refresh(void) {
 // (mdns_action_type_t in its private_include/mdns_private.h).
 enum { ACT_SYSTEM_EVENT = 0, ACT_TX_HANDLE = 8, ACT_RX_HANDLE = 9 };
 bool __real_mdns_priv_queue_action(void *action);
-esp_netif_t *mdns_priv_get_esp_netif(int tcpip_if);
-bool mdns_priv_if_ready(int tcpip_if, int ip_protocol);
-bool mdns_priv_pcb_is_off(int tcpip_if, int ip_protocol);
 
 static mdns_airplay_diag_t s_diag;
+
+// The service timer sends everything scheduled (answers, announcements): if
+// esp_timer's task stalls, the responder still hears queries but never
+// answers them.
+void __real_mdns_priv_send_packets(void);
+void __wrap_mdns_priv_send_packets(void) {
+  s_diag.timer_ticks++;
+  __real_mdns_priv_send_packets();
+}
 
 bool __wrap_mdns_priv_queue_action(void *action) {
   int type = *(const int *)action;
@@ -291,12 +303,29 @@ void mdns_airplay_diag(mdns_airplay_diag_t *out) {
   }
   out->sta_ready = false;
   out->sta_off = true;
+  for (int proto = 0; proto < 2; proto++) {
+    out->pcb[proto] = 0;
+    out->next_tx_ms[proto] = INT32_MIN;
+  }
   esp_netif_t *sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
   for (int i = 0; s_started && sta != NULL && i < CONFIG_MDNS_MAX_INTERFACES;
        i++) {
     if (mdns_priv_get_esp_netif(i) == sta) {
       out->sta_ready = mdns_priv_if_ready(i, 0);
       out->sta_off = mdns_priv_pcb_is_off(i, 0);
+      for (int proto = 0; proto < 2; proto++) {
+        mdns_rx_packet_t pcb = {.tcpip_if = i, .ip_protocol = proto};
+        out->pcb[proto] = mdns_priv_pcb_is_off(i, proto)         ? 0
+                          : mdns_priv_pcb_is_after_probing(&pcb) ? 3
+                          : mdns_priv_pcb_is_probing(&pcb)       ? 1
+                                                                 : 2;
+        mdns_priv_service_lock();
+        const mdns_tx_packet_t *p = mdns_priv_get_next_packet(i, proto);
+        out->next_tx_ms[proto] =
+            p ? (int32_t)(p->send_at - xTaskGetTickCount() * portTICK_PERIOD_MS)
+              : INT32_MIN;
+        mdns_priv_service_unlock();
+      }
       break;
     }
   }
