@@ -324,7 +324,11 @@ void playback_control_set_muted(bool muted) {
     (void)settings_get_volume(&s_pre_mute_db);
     dac_set_volume(VOLUME_MIN_DB);
     s_muted = true;
-    playback_events_emit(s_source, PLAYBACK_EVENT_PAUSED, NULL);
+    // Only a session can be paused: with nothing connected, the event would
+    // make an idle input look connected, and the unmute one look playing.
+    if (playback_events_source_active(s_source)) {
+      playback_events_emit(s_source, PLAYBACK_EVENT_PAUSED, NULL);
+    }
     ESP_LOGI(TAG, "Muted locally (was %.1f dB)", s_pre_mute_db);
   } else {
     s_muted = false;
@@ -332,7 +336,9 @@ void playback_control_set_muted(bool muted) {
     // change and skip the DAC. Drive it directly to leave the mute floor.
     settings_set_volume(s_pre_mute_db);
     dac_set_volume(s_pre_mute_db);
-    playback_events_emit(s_source, PLAYBACK_EVENT_PLAYING, NULL);
+    if (playback_events_source_active(s_source)) {
+      playback_events_emit(s_source, PLAYBACK_EVENT_PLAYING, NULL);
+    }
     ESP_LOGI(TAG, "Unmuted locally (%.1f dB)", s_pre_mute_db);
   }
 }
