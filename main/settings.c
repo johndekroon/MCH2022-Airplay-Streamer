@@ -1120,3 +1120,47 @@ esp_err_t settings_set_sendspin_enabled(bool enabled) {
   return err;
 }
 #endif
+
+// ---- Radios ----
+
+static bool get_flag(const char *key, bool fallback) {
+  nvs_handle_t nvs;
+  uint8_t v;
+  if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs) != ESP_OK) {
+    return fallback;
+  }
+  const esp_err_t err = nvs_get_u8(nvs, key, &v);
+  nvs_close(nvs);
+  return err == ESP_OK ? v != 0 : fallback;
+}
+
+static esp_err_t set_flag(const char *key, bool value) {
+  nvs_handle_t nvs;
+  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+  if (err != ESP_OK) {
+    return err;
+  }
+  err = nvs_set_u8(nvs, key, value ? 1 : 0);
+  if (err == ESP_OK) {
+    err = nvs_commit(nvs);
+  }
+  nvs_close(nvs);
+  ESP_LOGI(TAG, "Saved %s: %d", key, value ? 1 : 0);
+  return err;
+}
+
+bool settings_bt_enabled(void) {
+  return get_flag("bt_on", true);
+}
+
+esp_err_t settings_set_bt_enabled(bool enabled) {
+  return set_flag("bt_on", enabled);
+}
+
+bool settings_wifi_enabled(void) {
+  return get_flag("wifi_on", true);
+}
+
+esp_err_t settings_set_wifi_enabled(bool enabled) {
+  return set_flag("wifi_on", enabled);
+}

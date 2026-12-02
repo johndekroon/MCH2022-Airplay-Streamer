@@ -36,6 +36,9 @@ typedef void (*bt_a2dp_state_cb_t)(bool connected);
 esp_err_t bt_a2dp_sink_init(const char *device_name,
                             bt_a2dp_state_cb_t state_cb);
 
+/** Drop the connected source, if any (when Bluetooth is switched off). */
+void bt_a2dp_sink_disconnect(void);
+
 /** The name phones see, from now on (also after a suspend). */
 void bt_a2dp_sink_set_name(const char *device_name);
 

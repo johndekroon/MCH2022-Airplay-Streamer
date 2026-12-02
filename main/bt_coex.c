@@ -40,6 +40,10 @@ typedef enum {
 
 static QueueHandle_t s_queue = NULL;
 static TaskHandle_t s_task = NULL;
+// Switched off by the user: the radio stays suspended whatever AirPlay does.
+static bool s_user_off;
+// An AirPlay session is up, so switching Bluetooth on waits for its end.
+static bool s_airplay;
 
 // Attempt to suspend the radio; returns the resulting state and, for a
 // transient failure, arms the retry deadline.
@@ -73,6 +77,37 @@ static coex_state_t coex_do_resume(TickType_t *wake_at) {
 // Transition on an incoming event.
 static coex_state_t coex_on_event(coex_state_t state, bt_coex_event_t evt,
                                   TickType_t *wake_at) {
+  if (evt == BT_COEX_EVT_AIRPLAY_CONNECTED ||
+      evt == BT_COEX_EVT_AIRPLAY_PLAYING || evt == BT_COEX_EVT_AIRPLAY_PAUSED) {
+    s_airplay = true;
+  } else if (evt == BT_COEX_EVT_AIRPLAY_DISCONNECTED) {
+    s_airplay = false;
+  }
+  if (evt == BT_COEX_EVT_USER_OFF) {
+    s_user_off = true;
+    // A phone keeps the radio up: drop it, and retry the suspend after.
+    bt_a2dp_sink_disconnect();
+    if (state == COEX_SUSPENDED || state == COEX_RESUME_WAIT) {
+      return COEX_SUSPENDED;
+    }
+    const coex_state_t next = coex_do_suspend(wake_at);
+    if (next == COEX_ACTIVE) {
+      *wake_at = xTaskGetTickCount() + pdMS_TO_TICKS(BT_COEX_RETRY_MS);
+      return COEX_SUSPEND_RETRY;
+    }
+    return next;
+  }
+  if (evt == BT_COEX_EVT_USER_ON) {
+    s_user_off = false;
+    if ((state == COEX_SUSPENDED || state == COEX_RESUME_WAIT) && !s_airplay) {
+      return coex_do_resume(wake_at);
+    }
+    return state == COEX_SUSPEND_RETRY ? COEX_ACTIVE : state;
+  }
+  if (s_user_off) {
+    // Nothing brings the radio back while the user has it off.
+    return state == COEX_RESUME_WAIT ? COEX_SUSPENDED : state;
+  }
   switch (evt) {
   case BT_COEX_EVT_AIRPLAY_PLAYING:
     // Streaming — free the radio for WiFi now (idempotent if already down).
@@ -113,6 +148,10 @@ static coex_state_t coex_on_event(coex_state_t state, bt_coex_event_t evt,
       return coex_do_resume(wake_at);
     }
     return COEX_ACTIVE;
+
+  case BT_COEX_EVT_USER_OFF:
+  case BT_COEX_EVT_USER_ON:
+    break; // handled above
   }
   return state;
 }

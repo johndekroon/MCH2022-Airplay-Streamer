@@ -53,6 +53,12 @@ esp_err_t wifi_scan(wifi_ap_record_t **ap_list, uint16_t *ap_count);
 void wifi_stop(void);
 
 /**
+ * Switch Wi-Fi on or off for good (saved in settings): off stops it, on
+ * starts it again with the stored network. AirPlay follows the network.
+ */
+void wifi_set_enabled(bool enabled);
+
+/**
  * Keep the radio awake (WIFI_PS_NONE) or let it sleep between beacons
  * (WIFI_PS_MIN_MODEM). Only acts with CONFIG_WIFI_IDLE_POWER_SAVE.
  */

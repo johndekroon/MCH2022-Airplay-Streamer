@@ -114,6 +114,7 @@ static bool s_bt_discoverable = true;
 static bool s_bt_suspended = false;
 // Advertised BT device name, saved so it can be re-applied after a resume.
 static char s_device_name[64] = {0};
+static esp_bd_addr_t s_peer; // the connected source, for a disconnect
 
 /* A numeric-comparison request waiting for the user (CONFIRM_ON_DEVICE).
  * Set from the BTC task, answered from the board's button task. */
@@ -573,6 +574,9 @@ static void bt_a2dp_evt_handler(uint16_t event, void *param) {
   switch (event) {
   case ESP_A2D_CONNECTION_STATE_EVT: {
     esp_a2d_connection_state_t state = a2d->conn_stat.state;
+    if (state == ESP_A2D_CONNECTION_STATE_CONNECTED) {
+      memcpy(s_peer, a2d->conn_stat.remote_bda, sizeof(s_peer));
+    }
 
     if (state == ESP_A2D_CONNECTION_STATE_CONNECTING) {
       ESP_LOGI(TAG, "A2DP connecting...");
@@ -1453,6 +1457,12 @@ static void send_passthrough(uint8_t key_code) {
   esp_avrc_ct_send_passthrough_cmd(0, key_code, ESP_AVRC_PT_CMD_STATE_PRESSED);
   vTaskDelay(pdMS_TO_TICKS(50));
   esp_avrc_ct_send_passthrough_cmd(0, key_code, ESP_AVRC_PT_CMD_STATE_RELEASED);
+}
+
+void bt_a2dp_sink_disconnect(void) {
+  if (s_connected) {
+    esp_a2d_sink_disconnect(s_peer);
+  }
 }
 
 void bt_a2dp_sink_set_name(const char *device_name) {

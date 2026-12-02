@@ -566,8 +566,11 @@ void app_main(void) {
   }
   log_dram("ethernet");
 
-  // Start WiFi only if ethernet is not available
-  if (!eth_available) {
+  // Start WiFi only if ethernet is not available, and the user has not
+  // switched it off (Bluetooth only).
+  if (!eth_available && !settings_wifi_enabled()) {
+    ESP_LOGI(TAG, "WiFi switched off in settings");
+  } else if (!eth_available) {
     wifi_init_apsta(NULL, NULL);
 
     // Wait for initial WiFi connection if credentials exist
@@ -650,6 +653,9 @@ void app_main(void) {
     } else {
       if (bt_coex_start() != ESP_OK) {
         ESP_LOGE(TAG, "BT coexistence task start failed");
+      } else if (!settings_bt_enabled()) {
+        ESP_LOGI(TAG, "Bluetooth switched off in settings");
+        bt_coex_post(BT_COEX_EVT_USER_OFF);
       }
       playback_events_register(on_playback_event, NULL);
     }

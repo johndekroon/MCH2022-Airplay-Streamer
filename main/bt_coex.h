@@ -30,6 +30,8 @@ typedef enum {
   BT_COEX_EVT_AIRPLAY_DISCONNECTED, // AirPlay session ended
   BT_COEX_EVT_BT_CONNECTED,         // A Bluetooth device connected
   BT_COEX_EVT_BT_DISCONNECTED,      // The Bluetooth device disconnected
+  BT_COEX_EVT_USER_OFF,             // The user switched Bluetooth off
+  BT_COEX_EVT_USER_ON,              // ... and on again
 } bt_coex_event_t;
 
 /**

@@ -182,6 +182,23 @@ bool settings_sendspin_enabled_configured(void);
 esp_err_t settings_set_sendspin_enabled(bool enabled);
 #endif
 
+// ---- Radios ----
+
+/**
+ * Whether the user wants Bluetooth audio (default on). Off keeps the radio
+ * suspended; see bt_coex. Read from NVS on each call.
+ */
+bool settings_bt_enabled(void);
+esp_err_t settings_set_bt_enabled(bool enabled);
+
+/**
+ * Whether the user wants Wi-Fi (default on). Off saves power when only
+ * Bluetooth plays; AirPlay and Sendspin wait for it. Read from NVS on each
+ * call.
+ */
+bool settings_wifi_enabled(void);
+esp_err_t settings_set_wifi_enabled(bool enabled);
+
 // ---- LED settings ----
 
 /**

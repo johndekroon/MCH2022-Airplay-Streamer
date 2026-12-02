@@ -593,3 +593,14 @@ void wifi_stop(void) {
     }
   }
 }
+
+void wifi_set_enabled(bool enabled) {
+  settings_set_wifi_enabled(enabled);
+  if (enabled && !s_wifi_initialized) {
+    ESP_LOGI(TAG, "Wi-Fi on");
+    wifi_init_apsta(NULL, NULL);
+  } else if (!enabled && s_wifi_initialized) {
+    ESP_LOGI(TAG, "Wi-Fi off");
+    wifi_stop();
+  }
+}
