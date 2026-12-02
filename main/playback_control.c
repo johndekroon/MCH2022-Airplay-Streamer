@@ -24,6 +24,7 @@
 #include "dacp_client.h"
 #include "playback_events.h"
 #include "rtsp_remote.h"
+#include "rtsp_conn.h"
 #include "rtsp_server.h"
 #include "settings.h"
 
@@ -401,4 +402,16 @@ int playback_control_get_level_percent(void) {
     (void)settings_get_volume(&db);
   }
   return (int)(db_to_dacp_percent(clamp_volume(db)) + 0.5f);
+}
+
+int32_t playback_control_output_volume_q15(void) {
+  if (s_source == PLAYBACK_SOURCE_AIRPLAY || s_source == PLAYBACK_SOURCE_NONE) {
+    return airplay_get_volume_q15();
+  }
+  if (s_muted) {
+    return 0;
+  }
+  float db = 0.0f;
+  (void)settings_get_volume(&db);
+  return rtsp_volume_db_to_q15(db);
 }

@@ -116,25 +116,28 @@ void rtsp_conn_cleanup(rtsp_conn_t *conn) {
   conn->encrypted_mode = false;
 }
 
+int32_t rtsp_volume_db_to_q15(float volume_db) {
+  // AirPlay volume: 0 dB = max, -30 dB = mute
+  // Use squared curve for better perceptual control
+  if (volume_db <= -30.0f) {
+    return 0;
+  }
+  if (volume_db >= 0.0f) {
+    return 32768;
+  }
+  // Map -30..0 to 0..1, then square for perceptual curve
+  float normalized = (volume_db + 30.0f) / 30.0f;
+  float curved = normalized * normalized;
+  return (int32_t)(curved * 32768.0f);
+}
+
 void rtsp_conn_set_volume(rtsp_conn_t *conn, float volume_db) {
   if (!conn) {
     return;
   }
 
   conn->volume_db = volume_db;
-
-  // AirPlay volume: 0 dB = max, -30 dB = mute
-  // Use squared curve for better perceptual control
-  if (volume_db <= -30.0f) {
-    conn->volume_q15 = 0;
-  } else if (volume_db >= 0.0f) {
-    conn->volume_q15 = 32768;
-  } else {
-    // Map -30..0 to 0..1, then square for perceptual curve
-    float normalized = (volume_db + 30.0f) / 30.0f;
-    float curved = normalized * normalized;
-    conn->volume_q15 = (int32_t)(curved * 32768.0f);
-  }
+  conn->volume_q15 = rtsp_volume_db_to_q15(volume_db);
 
   // Update cached volume + DAC (NVS persisted at disconnect)
   settings_set_volume(volume_db);
