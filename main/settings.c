@@ -1164,3 +1164,11 @@ bool settings_wifi_enabled(void) {
 esp_err_t settings_set_wifi_enabled(bool enabled) {
   return set_flag("wifi_on", enabled);
 }
+
+bool settings_bt_visible(void) {
+  return get_flag("bt_visible", true);
+}
+
+esp_err_t settings_set_bt_visible(bool visible) {
+  return set_flag("bt_visible", visible);
+}

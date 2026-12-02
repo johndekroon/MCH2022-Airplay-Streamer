@@ -33,6 +33,7 @@
 #include "esp_gap_bt_api.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "nvs.h"
 #ifdef CONFIG_BT_A2DP_USE_EXTERNAL_CODEC
 #include "esp_aac_dec.h"
 #include "esp_audio_dec.h"
@@ -114,7 +115,8 @@ static bool s_bt_discoverable = true;
 static bool s_bt_suspended = false;
 // Advertised BT device name, saved so it can be re-applied after a resume.
 static char s_device_name[64] = {0};
-static esp_bd_addr_t s_peer; // the connected source, for a disconnect
+static esp_bd_addr_t s_peer;       // the connected source, for a disconnect
+static bool s_user_visible = true; // settings_bt_visible(): found by phones
 
 /* A numeric-comparison request waiting for the user (CONFIRM_ON_DEVICE).
  * Set from the BTC task, answered from the board's button task. */
@@ -565,6 +567,119 @@ static void register_stream_endpoints(void) {
 #endif // CONFIG_BT_A2DP_USE_EXTERNAL_CODEC
 
 /* ========================================================================== */
+/* Paired devices                                                             */
+/* ========================================================================== */
+
+// The bonds live in Bluedroid's own storage, which is unreachable while the
+// stack is suspended, and it keeps no names: so the list is copied whenever
+// it may have changed, and each name is kept in NVS as the device paired
+// (or, for an older bond, as it was read once connected).
+#define BT_DEV_MAX  8
+#define BT_NAMES_NS "bt_names"
+
+static bt_a2dp_device_t s_devices[BT_DEV_MAX];
+static int s_device_count;
+static esp_bd_addr_t s_connecting; // set while an A2DP connection is coming up
+static bool s_connecting_valid;
+static portMUX_TYPE s_dev_lock = portMUX_INITIALIZER_UNLOCKED;
+
+static void name_key(const uint8_t addr[6], char key[13]) {
+  snprintf(key, 13, "%02x%02x%02x%02x%02x%02x", addr[0], addr[1], addr[2],
+           addr[3], addr[4], addr[5]);
+}
+
+static void name_store(const uint8_t addr[6], const char *name) {
+  if (!name || !name[0]) {
+    return;
+  }
+  nvs_handle_t h;
+  if (nvs_open(BT_NAMES_NS, NVS_READWRITE, &h) != ESP_OK) {
+    return;
+  }
+  char key[13];
+  name_key(addr, key);
+  if (nvs_set_str(h, key, name) == ESP_OK) {
+    nvs_commit(h);
+  }
+  nvs_close(h);
+}
+
+static void name_erase(const uint8_t addr[6]) {
+  nvs_handle_t h;
+  if (nvs_open(BT_NAMES_NS, NVS_READWRITE, &h) != ESP_OK) {
+    return;
+  }
+  char key[13];
+  name_key(addr, key);
+  if (nvs_erase_key(h, key) == ESP_OK) {
+    nvs_commit(h);
+  }
+  nvs_close(h);
+}
+
+static bool name_known(const uint8_t addr[6]) {
+  nvs_handle_t h;
+  if (nvs_open(BT_NAMES_NS, NVS_READONLY, &h) != ESP_OK) {
+    return false;
+  }
+  char key[13];
+  name_key(addr, key);
+  size_t len = 0;
+  const bool known = nvs_get_str(h, key, NULL, &len) == ESP_OK;
+  nvs_close(h);
+  return known;
+}
+
+// Re-read the bonds. Only while the stack is up: otherwise the last list
+// stands.
+static void devices_refresh(void) {
+  if (s_bt_suspended ||
+      esp_bluedroid_get_status() != ESP_BLUEDROID_STATUS_ENABLED) {
+    return;
+  }
+  esp_bd_addr_t bonds[BT_DEV_MAX];
+  int count = BT_DEV_MAX;
+  if (esp_bt_gap_get_bond_device_num() <= 0 ||
+      esp_bt_gap_get_bond_device_list(&count, bonds) != ESP_OK) {
+    count = 0;
+  }
+  bt_a2dp_device_t devs[BT_DEV_MAX];
+  nvs_handle_t h;
+  const bool names = nvs_open(BT_NAMES_NS, NVS_READONLY, &h) == ESP_OK;
+  int n = 0;
+  for (int pass = 0; pass < 2; pass++) { // the connected one first
+    for (int i = 0; i < count; i++) {
+      const bool connected =
+          s_connected && memcmp(bonds[i], s_peer, sizeof(s_peer)) == 0;
+      if (connected != (pass == 0)) {
+        continue;
+      }
+      bt_a2dp_device_t *d = &devs[n++];
+      memset(d, 0, sizeof(*d));
+      memcpy(d->addr, bonds[i], sizeof(d->addr));
+      d->connected = connected;
+      d->connecting = s_connecting_valid &&
+                      memcmp(bonds[i], s_connecting, sizeof(s_connecting)) == 0;
+      char key[13];
+      name_key(d->addr, key);
+      size_t len = sizeof(d->name);
+      if (!names || nvs_get_str(h, key, d->name, &len) != ESP_OK) {
+        snprintf(d->name, sizeof(d->name), "%02X:%02X:%02X:%02X:%02X:%02X",
+                 d->addr[0], d->addr[1], d->addr[2], d->addr[3], d->addr[4],
+                 d->addr[5]);
+      }
+    }
+  }
+  if (names) {
+    nvs_close(h);
+  }
+  portENTER_CRITICAL(&s_dev_lock);
+  memcpy(s_devices, devs, sizeof(devs[0]) * (size_t)n);
+  s_device_count = n;
+  portEXIT_CRITICAL(&s_dev_lock);
+}
+
+/* ========================================================================== */
 /* A2DP event handler (runs in app task context) */
 /* ========================================================================== */
 
@@ -576,6 +691,10 @@ static void bt_a2dp_evt_handler(uint16_t event, void *param) {
     esp_a2d_connection_state_t state = a2d->conn_stat.state;
     if (state == ESP_A2D_CONNECTION_STATE_CONNECTED) {
       memcpy(s_peer, a2d->conn_stat.remote_bda, sizeof(s_peer));
+    }
+    s_connecting_valid = state == ESP_A2D_CONNECTION_STATE_CONNECTING;
+    if (s_connecting_valid) {
+      memcpy(s_connecting, a2d->conn_stat.remote_bda, sizeof(s_connecting));
     }
 
     if (state == ESP_A2D_CONNECTION_STATE_CONNECTING) {
@@ -631,6 +750,11 @@ static void bt_a2dp_evt_handler(uint16_t event, void *param) {
 
       // Persist the last-used volume to NVS once at disconnect
       settings_persist_bt_volume();
+    }
+    devices_refresh();
+    // A bond from before names were kept: ask the phone while it is here.
+    if (state == ESP_A2D_CONNECTION_STATE_CONNECTED && !name_known(s_peer)) {
+      esp_bt_gap_read_remote_name(s_peer);
     }
     break;
   }
@@ -1126,6 +1250,9 @@ static void bt_gap_cb(esp_bt_gap_cb_event_t event,
     portEXIT_CRITICAL(&s_pair_lock);
     if (param->auth_cmpl.stat == ESP_BT_STATUS_SUCCESS) {
       ESP_LOGI(TAG, "Auth success: %s", param->auth_cmpl.device_name);
+      name_store(param->auth_cmpl.bda,
+                 (const char *)param->auth_cmpl.device_name);
+      devices_refresh();
     } else {
       ESP_LOGW(TAG, "Auth failed: status=%d", param->auth_cmpl.stat);
     }
@@ -1161,6 +1288,18 @@ static void bt_gap_cb(esp_bt_gap_cb_event_t event,
 
   case ESP_BT_GAP_MODE_CHG_EVT:
     ESP_LOGD(TAG, "GAP mode changed to %d", param->mode_chg.mode);
+    break;
+
+  case ESP_BT_GAP_READ_REMOTE_NAME_EVT:
+    if (param->read_rmt_name.stat == ESP_BT_STATUS_SUCCESS) {
+      name_store(param->read_rmt_name.bda,
+                 (const char *)param->read_rmt_name.rmt_name);
+      devices_refresh();
+    }
+    break;
+
+  case ESP_BT_GAP_REMOVE_BOND_DEV_COMPLETE_EVT:
+    devices_refresh();
     break;
 
   default:
@@ -1242,10 +1381,13 @@ static void bt_deinit_profiles(void) {
 // Apply the saved connectable/discoverable preference.  Assumes bluedroid is
 // enabled and the profiles are registered.
 static void bt_apply_scan_mode(void) {
-  if (s_bt_discoverable) {
+  if (!s_bt_discoverable) {
+    esp_bt_gap_set_scan_mode(ESP_BT_NON_CONNECTABLE, ESP_BT_NON_DISCOVERABLE);
+  } else if (s_user_visible) {
     esp_bt_gap_set_scan_mode(ESP_BT_CONNECTABLE, ESP_BT_GENERAL_DISCOVERABLE);
   } else {
-    esp_bt_gap_set_scan_mode(ESP_BT_NON_CONNECTABLE, ESP_BT_NON_DISCOVERABLE);
+    // Hidden from new phones, open to paired ones.
+    esp_bt_gap_set_scan_mode(ESP_BT_CONNECTABLE, ESP_BT_NON_DISCOVERABLE);
   }
 }
 
@@ -1275,11 +1417,8 @@ static void bt_stack_evt_handler(uint16_t event, void *param) {
   bt_register_profiles();
 
   // Apply saved discoverable state
-  if (s_bt_discoverable) {
-    esp_bt_gap_set_scan_mode(ESP_BT_CONNECTABLE, ESP_BT_GENERAL_DISCOVERABLE);
-  } else {
-    esp_bt_gap_set_scan_mode(ESP_BT_NON_CONNECTABLE, ESP_BT_NON_DISCOVERABLE);
-  }
+  bt_apply_scan_mode();
+  devices_refresh();
 
   // Restore saved BT volume (falls back to 64 / -15 dB if none stored)
   bt_restore_saved_volume();
@@ -1336,6 +1475,7 @@ static esp_err_t bt_stack_up(void) {
 esp_err_t bt_a2dp_sink_init(const char *device_name,
                             bt_a2dp_state_cb_t state_cb) {
   s_state_cb = state_cb;
+  s_user_visible = settings_bt_visible();
 
   ESP_LOGI(TAG, "Initializing Bluetooth A2DP Sink: %s", device_name);
 
@@ -1393,13 +1533,8 @@ void bt_a2dp_sink_set_discoverable(bool discoverable) {
     // re-applied by bt_a2dp_sink_resume().
     return;
   }
-  if (discoverable) {
-    ESP_LOGI(TAG, "BT discoverable enabled");
-    esp_bt_gap_set_scan_mode(ESP_BT_CONNECTABLE, ESP_BT_GENERAL_DISCOVERABLE);
-  } else {
-    ESP_LOGI(TAG, "BT discoverable disabled");
-    esp_bt_gap_set_scan_mode(ESP_BT_NON_CONNECTABLE, ESP_BT_NON_DISCOVERABLE);
-  }
+  ESP_LOGI(TAG, "BT discoverable %s", discoverable ? "enabled" : "disabled");
+  bt_apply_scan_mode();
 }
 
 bool bt_a2dp_sink_is_suspended(void) {
@@ -1519,6 +1654,7 @@ static esp_err_t bt_resume_locked(void) {
   // may have changed it) so post-resume A2DP starts at the right level.
   bt_register_profiles();
   bt_apply_scan_mode();
+  devices_refresh();
   bt_restore_saved_volume();
   return ESP_OK;
 }
@@ -1598,6 +1734,37 @@ static void send_passthrough(uint8_t key_code) {
 void bt_a2dp_sink_disconnect(void) {
   if (s_connected) {
     esp_a2d_sink_disconnect(s_peer);
+  }
+}
+
+int bt_a2dp_sink_devices(bt_a2dp_device_t *out, int max) {
+  portENTER_CRITICAL(&s_dev_lock);
+  const int n = s_device_count < max ? s_device_count : max;
+  memcpy(out, s_devices, sizeof(out[0]) * (size_t)n);
+  portEXIT_CRITICAL(&s_dev_lock);
+  return n;
+}
+
+esp_err_t bt_a2dp_sink_forget(const uint8_t addr[6]) {
+  if (s_bt_suspended) {
+    return ESP_ERR_INVALID_STATE;
+  }
+  esp_bd_addr_t bda;
+  memcpy(bda, addr, sizeof(bda));
+  if (s_connected && memcmp(bda, s_peer, sizeof(bda)) == 0) {
+    esp_a2d_sink_disconnect(bda);
+  }
+  name_erase(bda);
+  ESP_LOGI(TAG, "Forgetting %02x:%02x:%02x:%02x:%02x:%02x", bda[0], bda[1],
+           bda[2], bda[3], bda[4], bda[5]);
+  return esp_bt_gap_remove_bond_device(bda);
+}
+
+void bt_a2dp_sink_set_visible(bool visible) {
+  s_user_visible = visible;
+  settings_set_bt_visible(visible);
+  if (!s_connected && !s_bt_suspended) {
+    bt_apply_scan_mode();
   }
 }
 

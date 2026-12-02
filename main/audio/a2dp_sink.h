@@ -39,6 +39,30 @@ esp_err_t bt_a2dp_sink_init(const char *device_name,
 /** Drop the connected source, if any (when Bluetooth is switched off). */
 void bt_a2dp_sink_disconnect(void);
 
+/** A paired source, as the settings menu lists it. */
+typedef struct {
+  uint8_t addr[6];
+  char name[32]; ///< as it paired, else its address
+  bool connecting;
+  bool connected;
+} bt_a2dp_device_t;
+
+/**
+ * The paired sources, the connected one first: up to @p max into @p out,
+ * returning how many. Kept from the last time the stack was up, so the list
+ * survives a suspend.
+ */
+int bt_a2dp_sink_devices(bt_a2dp_device_t *out, int max);
+
+/** Unpair a source (disconnecting it first). Needs the stack up. */
+esp_err_t bt_a2dp_sink_forget(const uint8_t addr[6]);
+
+/**
+ * Whether phones can find the badge to pair (saved). Off, it stays
+ * connectable for the ones already paired.
+ */
+void bt_a2dp_sink_set_visible(bool visible);
+
 /** The name phones see, from now on (also after a suspend). */
 void bt_a2dp_sink_set_name(const char *device_name);
 

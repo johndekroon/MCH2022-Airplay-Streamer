@@ -199,6 +199,13 @@ esp_err_t settings_set_bt_enabled(bool enabled);
 bool settings_wifi_enabled(void);
 esp_err_t settings_set_wifi_enabled(bool enabled);
 
+/**
+ * Whether phones can find the badge to pair (default on). Off, paired ones
+ * can still connect. Read from NVS on each call.
+ */
+bool settings_bt_visible(void);
+esp_err_t settings_set_bt_visible(bool visible);
+
 // ---- LED settings ----
 
 /**
