@@ -38,8 +38,10 @@ interface. Pairing uses a fixed PIN, `05032026` by default, configurable under
 **Bluetooth Configuration** in `menuconfig`.
 
 Secure Simple Pairing (SSP) can optionally be enabled for Bluetooth 2.1+ devices, which
-uses numeric confirmation instead of a PIN. SSP needs a display to show the confirmation
-number, and that is not implemented yet.
+uses numeric confirmation instead of a PIN. On its own it accepts every request. With
+`CONFIG_BT_SSP_CONFIRM_ON_DEVICE` a request waits until the board answers it
+(`bt_a2dp_sink_pairing_pending()` / `bt_a2dp_sink_pairing_reply()`), so a board with a
+screen and a button can show the number and let the user confirm it.
 
 ## Build environments
 
