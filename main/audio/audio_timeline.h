@@ -87,9 +87,10 @@ typedef struct {
   uint32_t base_rtp;
   uint32_t base_epoch;
 
-  /* O(1) reclamation watermark set when scheduler chooses a new read head.
-   * READY blocks ending at/before this RTP may be recycled on ring collision.
-   */
+  /* O(1) reclamation watermark: the read position, set when the scheduler
+   * chooses a new read head and advanced by every read.  READY blocks ending
+   * at/before this RTP may be recycled on ring collision, and reserve()
+   * refuses new ones there. */
   bool playback_floor_valid;
   uint32_t playback_floor_rtp;
   uint32_t playback_floor_epoch;
@@ -153,6 +154,8 @@ bool audio_timeline_phase_blocked(audio_timeline_t *timeline, uint32_t epoch,
 
 void audio_timeline_set_playback_floor(audio_timeline_t *timeline,
                                        uint32_t epoch, uint32_t floor_rtp);
+/* Forget the read position, for a reader that will choose a new one. */
+void audio_timeline_clear_playback_floor(audio_timeline_t *timeline);
 
 /* Block until the consumer releases a slot or the timeout expires.  Returns
  * true if space may now be available. */

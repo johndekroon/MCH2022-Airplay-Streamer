@@ -237,6 +237,9 @@ void audio_engine_v2_wait_for_anchor(audio_engine_v2_t *engine,
   engine->scheduler.state =
       engine->playing ? AUDIO_SCHED_WAIT_ANCHOR : AUDIO_SCHED_PAUSED;
   engine->scheduler.cursor_rtp = 0;
+  /* The new anchor picks the read head again; until then the old one must not
+   * turn incoming audio away as late. */
+  audio_timeline_clear_playback_floor(&engine->timeline);
   engine->scheduler.wanted_rtp = 0;
   engine->scheduler.raw_playout_error_samples = 0;
   engine->scheduler.playout_error_samples = 0;

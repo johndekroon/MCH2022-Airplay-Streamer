@@ -404,6 +404,15 @@ void audio_timeline_set_playback_floor(audio_timeline_t *t, uint32_t epoch,
   portEXIT_CRITICAL(&t->lock);
 }
 
+void audio_timeline_clear_playback_floor(audio_timeline_t *t) {
+  if (!t || !t->desc) {
+    return;
+  }
+  portENTER_CRITICAL(&t->lock);
+  t->playback_floor_valid = false;
+  portEXIT_CRITICAL(&t->lock);
+}
+
 bool audio_timeline_reserve(audio_timeline_t *t, uint32_t epoch,
                             uint32_t rtp_start,
                             audio_timeline_reservation_t *reservation,
@@ -417,6 +426,16 @@ bool audio_timeline_reserve(audio_timeline_t *t, uint32_t epoch,
   *pcm_out = NULL;
 
   portENTER_CRITICAL(&t->lock);
+
+  /* A block that ends at or before the read position can never play: it is a
+   * retransmission that arrived after its hole was concealed.  Stored, it would
+   * sit in its slot unread until the ring came round, and then block the new
+   * frame due there, punching a fresh hole every revolution. */
+  if (t->playback_floor_valid && t->playback_floor_epoch == epoch &&
+      rtp_diff(rtp_start + t->frame_samples, t->playback_floor_rtp) <= 0) {
+    portEXIT_CRITICAL(&t->lock);
+    return false;
+  }
 
   if (!ensure_base_locked(t, epoch, rtp_start)) {
     portEXIT_CRITICAL(&t->lock);
@@ -709,6 +728,19 @@ size_t audio_timeline_read(audio_timeline_t *t, uint32_t epoch, uint32_t start,
 
     produced += n;
     cursor += (uint32_t)n;
+  }
+
+  /* Whatever lies behind the read position, played or concealed, is done
+   * with: publish it so reserve() turns away late arrivals for it. */
+  if (produced > 0U) {
+    portENTER_CRITICAL(&t->lock);
+    if (!t->playback_floor_valid || t->playback_floor_epoch != epoch ||
+        rtp_diff(cursor, t->playback_floor_rtp) > 0) {
+      t->playback_floor_valid = true;
+      t->playback_floor_epoch = epoch;
+      t->playback_floor_rtp = cursor;
+    }
+    portEXIT_CRITICAL(&t->lock);
   }
 
   if (released_slot && t->space_available) {
