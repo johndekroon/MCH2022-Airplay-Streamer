@@ -200,6 +200,9 @@ static void network_monitor_task(void *pvParameters) {
 #ifdef CONFIG_USB_AUDIO_SINK
       output_owned = output_owned || usb_audio_sink_is_streaming();
 #endif
+#ifdef CONFIG_BT_A2DP_ENABLE
+      output_owned = output_owned || bt_a2dp_sink_is_connected();
+#endif
       if (!output_owned) {
         start_airplay_services();
       }
