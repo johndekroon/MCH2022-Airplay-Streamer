@@ -457,12 +457,21 @@ menu "Airplay ESP Configuration"
                 config DISPLAY_DRIVER_GC9A01
                     bool "GC9A01 240x240 round TFT (flow3r badge)"
                     depends on IDF_TARGET_ESP32S3
+                config DISPLAY_DRIVER_ILI9341
+                    bool "ILI9341 320x240 TFT (MCH2022 badge)"
+                    help
+                        Landscape ILI9341 with the badge's own UI: an RGB565
+                        frame in PSRAM drawn with anti-aliased shapes and
+                        fonts (components/display/mch2022), only changed
+                        rows redrawn. No LVGL, so it fits the original ESP32.
+                        The backlight belongs to the board
+                        (board_display_backlight()).
             endchoice
 
             choice DISPLAY_HEIGHT
                 prompt "Display height"
                 default DISPLAY_HEIGHT_64
-                depends on !DISPLAY_DRIVER_ST7789 && !DISPLAY_DRIVER_GC9A01
+                depends on !DISPLAY_DRIVER_ST7789 && !DISPLAY_DRIVER_GC9A01 && !DISPLAY_DRIVER_ILI9341
                 help
                     Select the display pixel height. 128x32 displays use
                     a compact two-line layout with scrolling text.
@@ -476,7 +485,7 @@ menu "Airplay ESP Configuration"
 
             choice DISPLAY_BUS
                 prompt "Display bus"
-                default DISPLAY_BUS_SPI if DISPLAY_DRIVER_ST7789 || DISPLAY_DRIVER_GC9A01
+                default DISPLAY_BUS_SPI if DISPLAY_DRIVER_ST7789 || DISPLAY_DRIVER_GC9A01 || DISPLAY_DRIVER_ILI9341
                 default DISPLAY_BUS_I2C
                 help
                     Select the communication bus for the display.
@@ -603,15 +612,15 @@ menu "Airplay ESP Configuration"
                     as soon as a source connects. Set to 0 to keep the
                     "AirPlay Ready" screen on indefinitely.
 
-                    On the GC9A01 the backlight goes off instead, and a
-                    button press wakes it as well. The Wi-Fi setup screen
-                    stays on.
+                    On the GC9A01 and the ILI9341 the backlight goes off
+                    instead, and a button press wakes it as well. The Wi-Fi
+                    setup screen stays on.
 
             config DISPLAY_BRIGHTNESS
                 int "Backlight brightness (percent)"
                 default 70
                 range 5 100
-                depends on DISPLAY_DRIVER_GC9A01
+                depends on DISPLAY_DRIVER_GC9A01 || DISPLAY_DRIVER_ILI9341
                 help
                     Backlight level while the screen is on. The flow3r
                     backlight is PWM-dimmed; lower saves battery.

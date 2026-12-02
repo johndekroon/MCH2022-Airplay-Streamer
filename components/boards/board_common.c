@@ -59,3 +59,7 @@ __attribute__((weak)) bool board_test_action(const char *name) {
   (void)name;
   return false;
 }
+
+__attribute__((weak)) void board_display_backlight(int percent) {
+  (void)percent;
+}

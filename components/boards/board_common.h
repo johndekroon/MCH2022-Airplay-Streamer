@@ -111,3 +111,10 @@ bool board_headphones_active(void);
  * @return true if the board knows the action and queued it.
  */
 bool board_test_action(const char *name);
+
+/**
+ * Set the display backlight, 0 (off) to 100 percent, for boards whose
+ * backlight the display driver cannot reach itself (the MCH2022 badge's is a
+ * register of its co-processor). Default: no-op.
+ */
+void board_display_backlight(int percent);
