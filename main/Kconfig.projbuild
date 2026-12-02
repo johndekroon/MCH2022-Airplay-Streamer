@@ -406,6 +406,16 @@ menu "Airplay ESP Configuration"
                 modern devices use numeric comparison (both sides
                 confirm a displayed number) instead of the legacy PIN.
                 A screen is required for this.
+
+        config BT_SSP_CONFIRM_ON_DEVICE
+            bool "Confirm SSP pairing on the device"
+            depends on BT_SSP_ENABLED
+            default n
+            help
+                Hold each numeric-comparison request until the board answers
+                it with bt_a2dp_sink_pairing_reply(), instead of accepting it
+                at once. Only for a board that shows the number and has a
+                button to confirm it.
     endmenu
 
     menu "Display Configuration"

@@ -109,6 +109,14 @@ static bool s_bt_discoverable = true;
 static bool s_bt_suspended = false;
 // Advertised BT device name, saved so it can be re-applied after a resume.
 static char s_device_name[64] = {0};
+
+/* A numeric-comparison request waiting for the user (CONFIRM_ON_DEVICE).
+ * Set from the BTC task, answered from the board's button task. */
+static portMUX_TYPE s_pair_lock = portMUX_INITIALIZER_UNLOCKED;
+static bool s_pair_pending = false;
+static esp_bd_addr_t s_pair_bda;
+static uint32_t s_pair_number = 0;
+
 static uint8_t s_avrc_volume = 64; /* 0-127, AVRCP absolute volume */
 // The same volume as a software gain, for DACs that cannot attenuate
 // themselves (audio_output_write_pcm ignores it on those that can). Set on
@@ -681,6 +689,10 @@ static void bt_gap_cb(esp_bt_gap_cb_event_t event,
                       esp_bt_gap_cb_param_t *param) {
   switch (event) {
   case ESP_BT_GAP_AUTH_CMPL_EVT:
+    // Paired, refused or timed out: nothing left to confirm.
+    portENTER_CRITICAL(&s_pair_lock);
+    s_pair_pending = false;
+    portEXIT_CRITICAL(&s_pair_lock);
     if (param->auth_cmpl.stat == ESP_BT_STATUS_SUCCESS) {
       ESP_LOGI(TAG, "Auth success: %s", param->auth_cmpl.device_name);
     } else {
@@ -689,9 +701,19 @@ static void bt_gap_cb(esp_bt_gap_cb_event_t event,
     break;
 
   case ESP_BT_GAP_CFM_REQ_EVT:
+#ifdef CONFIG_BT_SSP_CONFIRM_ON_DEVICE
+    portENTER_CRITICAL(&s_pair_lock);
+    memcpy(s_pair_bda, param->cfm_req.bda, sizeof(s_pair_bda));
+    s_pair_number = param->cfm_req.num_val;
+    s_pair_pending = true;
+    portEXIT_CRITICAL(&s_pair_lock);
+    ESP_LOGI(TAG, "SSP confirm request (num=%06" PRIu32 "), asking the user",
+             param->cfm_req.num_val);
+#else
     ESP_LOGI(TAG, "SSP confirm request (num=%" PRIu32 "), auto-accepting",
              param->cfm_req.num_val);
     esp_bt_gap_ssp_confirm_reply(param->cfm_req.bda, true);
+#endif
     break;
 
   case ESP_BT_GAP_PIN_REQ_EVT:
@@ -1126,6 +1148,30 @@ static void send_passthrough(uint8_t key_code) {
   esp_avrc_ct_send_passthrough_cmd(0, key_code, ESP_AVRC_PT_CMD_STATE_PRESSED);
   vTaskDelay(pdMS_TO_TICKS(50));
   esp_avrc_ct_send_passthrough_cmd(0, key_code, ESP_AVRC_PT_CMD_STATE_RELEASED);
+}
+
+bool bt_a2dp_sink_pairing_pending(uint32_t *number) {
+  portENTER_CRITICAL(&s_pair_lock);
+  const bool pending = s_pair_pending;
+  if (pending && number) {
+    *number = s_pair_number;
+  }
+  portEXIT_CRITICAL(&s_pair_lock);
+  return pending;
+}
+
+void bt_a2dp_sink_pairing_reply(bool accept) {
+  esp_bd_addr_t bda;
+  portENTER_CRITICAL(&s_pair_lock);
+  const bool pending = s_pair_pending;
+  s_pair_pending = false;
+  memcpy(bda, s_pair_bda, sizeof(bda));
+  portEXIT_CRITICAL(&s_pair_lock);
+  if (!pending) {
+    return;
+  }
+  ESP_LOGI(TAG, "Pairing %s by the user", accept ? "accepted" : "refused");
+  esp_bt_gap_ssp_confirm_reply(bda, accept);
 }
 
 void bt_a2dp_send_playpause(void) {

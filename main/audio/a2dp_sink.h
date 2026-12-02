@@ -5,6 +5,7 @@
 
 #include "esp_err.h"
 #include <stdbool.h>
+#include <stdint.h>
 
 /**
  * Bluetooth A2DP Sink - receive audio from phones/tablets via Bluetooth.
@@ -78,3 +79,12 @@ void bt_a2dp_send_next(void);
 void bt_a2dp_send_prev(void);
 void bt_a2dp_send_volume_up(void);
 void bt_a2dp_send_volume_down(void);
+
+/**
+ * With CONFIG_BT_SSP_CONFIRM_ON_DEVICE, a phone's pairing request waits for
+ * the user.  True while one does, with the six-digit number both sides show.
+ */
+bool bt_a2dp_sink_pairing_pending(uint32_t *number);
+
+/** Accept or refuse the pending pairing; nothing if none is pending. */
+void bt_a2dp_sink_pairing_reply(bool accept);
