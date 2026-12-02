@@ -164,6 +164,8 @@ static volatile uint32_t s_ring_head, s_ring_tail;
 static bis_ctrl_stats_t s_stats;
 static volatile bool s_high_priority = true;
 static volatile bool s_repeats_high;
+// esp_timer's own task, which runs every timer that is not ours.
+static TaskHandle_t s_esp_timer_task;
 
 static volatile uint16_t *em16(uint16_t offset) {
   return (volatile uint16_t *)r_emi_get_mem_addr_by_offset(offset);
@@ -564,6 +566,20 @@ static void IRAM_ATTR abort_timeout(void *arg) {
     *RWBLECNTL |= RWBLECNTL_RFTEST_ABORT;
     s->st.timeouts++;
   }
+  // When an alarm interrupt finds a task timer due as well as ours, esp_timer
+  // (IDF 6.1, timer_alarm_handler()) drops the task timer's alarm and, having
+  // run an ISR timer, leaves its task asleep: every task timer then stops
+  // until a new one is armed ahead of the rest. Wi-Fi's own timers are among
+  // them (a beacon timeout never ended, the badge left the network for good),
+  // and so is mDNS (it stopped answering queries). Waking the task makes it
+  // run what is due and set its alarm again.
+  if (s_esp_timer_task) {
+    BaseType_t woken = pdFALSE;
+    vTaskNotifyGiveFromISR(s_esp_timer_task, &woken);
+    if (woken) {
+      esp_timer_isr_dispatch_need_yield();
+    }
+  }
 }
 
 // On-air time of a PDU in us: preamble, AA, header, payload, MIC, CRC.
@@ -644,6 +660,9 @@ void __wrap_r_sch_prog_push(sch_prog_params_t *p) {
 
 void bis_ctrl_init(TaskHandle_t consumer) {
   s_consumer = consumer;
+  if (!s_esp_timer_task) {
+    s_esp_timer_task = xTaskGetHandle("esp_timer");
+  }
   if (!s_ring) {
     s_ring = heap_caps_calloc(RING_N, sizeof(bis_pdu_t),
                               MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
