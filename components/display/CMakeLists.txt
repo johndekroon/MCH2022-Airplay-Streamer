@@ -64,7 +64,7 @@ if(CONFIG_DISPLAY_ENABLED)
             "${CMAKE_CURRENT_SOURCE_DIR}/mch2022")
         # As C arrays written while configuring, like the flow3r font.
         idf_build_get_property(python PYTHON)
-        foreach(font r13 r15 r16 r18 r20 r22 r24 r26 r30 r38 s10 s11 s12 s13
+        foreach(font r13 r15 r16 r18 r20 r22 r24 r26 r28 r30 r38 s10 s11 s12 s13
                      m12 l58)
             set(bin "${CMAKE_CURRENT_SOURCE_DIR}/mch2022/fonts/${font}.bin")
             set(bin_c "${CMAKE_CURRENT_BINARY_DIR}/mch2022_font_${font}.c")

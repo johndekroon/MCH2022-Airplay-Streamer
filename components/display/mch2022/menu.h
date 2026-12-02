@@ -32,6 +32,16 @@ typedef enum {
   MENU_IN_START,
 } menu_input_t;
 
+/** A paired Bluetooth source, for the Bluetooth page. */
+typedef struct {
+  uint8_t addr[6];
+  char name[32];
+  bool connecting;
+  bool connected;
+} menu_bt_device_t;
+
+#define MENU_BT_DEVICES 8 ///< most paired devices listed
+
 /** What the menu reads and changes, provided by the firmware (or a test). */
 typedef struct {
   int (*get_channel)(void); ///< 0 stereo, 1 left, 2 right, 3 mono
@@ -46,6 +56,15 @@ typedef struct {
   void (*set_airplay_v1)(bool v1);
   bool (*bt_enabled)(void); ///< NULL: no Bluetooth in this build
   void (*set_bt_enabled)(bool on);
+  /** The Bluetooth page, with bt_enabled: visibility for pairing, whether
+   *  the stack is up (it is suspended while AirPlay plays), and the paired
+   *  devices to disconnect or forget. */
+  bool (*bt_visible)(void);
+  void (*set_bt_visible)(bool on);
+  bool (*bt_ready)(void);
+  int (*bt_devices)(menu_bt_device_t *out, int max);
+  void (*bt_disconnect)(void);
+  void (*bt_forget)(const uint8_t addr[6]);
   bool (*wifi_enabled)(void);
   void (*set_wifi_enabled)(bool on);
   /** Sendspin (NULL: not in this build): the setting, which applies on a
@@ -78,6 +97,9 @@ typedef enum {
   MENU_STREAMING,
   MENU_AIRPLAY,
   MENU_SENDSPIN,
+  MENU_BLUETOOTH,
+  MENU_BT_DEVICE,
+  MENU_BT_FORGET,
   MENU_NAME,
   MENU_ABOUT,
   MENU_EQ_SIMPLE,
@@ -95,8 +117,11 @@ typedef struct {
   int kb_row, kb_col;
   bool kb_shift, kb_digits;
   // Equaliser
-  int eq_slot;                   ///< the filter the editor shows
-  int list_first;                ///< Pro: the first filter row in view
+  int eq_slot;    ///< the filter the editor shows
+  int list_first; ///< Pro: the first filter row in view; Bluetooth: device
+  // Bluetooth: the device its page and the forget question are about
+  uint8_t bt_addr[6];
+  char bt_name[32];
   int8_t curve[EQ_CURVE_POINTS]; ///< response for the page, updated on edits
 } menu_t;
 

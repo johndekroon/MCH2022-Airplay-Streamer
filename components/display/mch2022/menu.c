@@ -92,6 +92,61 @@ static bool radio_locked(const menu_env_t *env, streaming_row_t row) {
          (row == ST_WIFI && wifi && !bt);
 }
 
+// ---------------------------------------------------------------------------
+// Bluetooth
+// ---------------------------------------------------------------------------
+
+#define BT_SHOWN 3 // device rows that fit under "PAIRED DEVICES"
+
+static bool bt_on(const menu_env_t *env) {
+  return env->bt_enabled && env->bt_enabled();
+}
+
+static int bt_list(const menu_env_t *env, menu_bt_device_t *devs) {
+  return env->bt_devices ? env->bt_devices(devs, MENU_BT_DEVICES) : 0;
+}
+
+// The device the page is about, as it is now; -1 once it is gone.
+static int bt_find(const menu_t *m, const menu_env_t *env,
+                   menu_bt_device_t *out) {
+  menu_bt_device_t devs[MENU_BT_DEVICES];
+  const int n = bt_list(env, devs);
+  for (int i = 0; i < n; i++) {
+    if (memcmp(devs[i].addr, m->bt_addr, sizeof(m->bt_addr)) == 0) {
+      *out = devs[i];
+      return i;
+    }
+  }
+  return -1;
+}
+
+// The device page's rows: Disconnect while connected, then Forget. There is
+// no Connect: a phone connects itself in a second and picks AAC, where one
+// the badge dials hangs for 20 s in the stack and ends up on SBC.
+static bool bt_page_connected(const menu_t *m, const menu_env_t *env) {
+  menu_bt_device_t dev;
+  return bt_find(m, env, &dev) >= 0 && dev.connected;
+}
+
+// Keep the selected device in the window of BT_SHOWN.
+static void bt_scroll(menu_t *m) {
+  if (m->page != MENU_BLUETOOTH || m->cursor < 2) {
+    return;
+  }
+  const int d = m->cursor - 2;
+  if (d < m->list_first) {
+    m->list_first = d;
+  } else if (d >= m->list_first + BT_SHOWN) {
+    m->list_first = d - BT_SHOWN + 1;
+  }
+}
+
+static void bt_open_list(menu_t *m, int cursor) {
+  m->list_first = 0;
+  go(m, MENU_BLUETOOTH, cursor);
+  bt_scroll(m);
+}
+
 static int row_count(const menu_t *m, const menu_env_t *env) {
   switch (m->page) {
   case MENU_ROOT:
@@ -110,6 +165,12 @@ static int row_count(const menu_t *m, const menu_env_t *env) {
     return 1;
   case MENU_AIRPLAY:
     return 2;
+  case MENU_BLUETOOTH: {
+    menu_bt_device_t devs[MENU_BT_DEVICES];
+    return 2 + bt_list(env, devs);
+  }
+  case MENU_BT_DEVICE:
+    return bt_page_connected(m, env) ? 2 : 1;
   default:
     return 0;
   }
@@ -601,9 +662,7 @@ static void choose(menu_t *m, const menu_env_t *env) {
       go(m, MENU_AIRPLAY, env->get_airplay_v1() ? 1 : 0);
       break;
     case ST_BLUETOOTH:
-      if (!radio_locked(env, row)) {
-        env->set_bt_enabled(!env->bt_enabled());
-      }
+      bt_open_list(m, 0);
       break;
     case ST_SENDSPIN:
       go(m, MENU_SENDSPIN, 0);
@@ -628,6 +687,46 @@ static void choose(menu_t *m, const menu_env_t *env) {
     break;
   case MENU_AIRPLAY:
     env->set_airplay_v1(m->cursor == 1);
+    break;
+  case MENU_BLUETOOTH:
+    if (m->cursor == 0) {
+      if (!radio_locked(env, ST_BLUETOOTH)) {
+        env->set_bt_enabled(!env->bt_enabled());
+      }
+    } else if (!bt_on(env)) {
+      break; // the rest waits for Bluetooth
+    } else if (m->cursor == 1) {
+      env->set_bt_visible(!env->bt_visible());
+    } else {
+      menu_bt_device_t devs[MENU_BT_DEVICES];
+      const int n = bt_list(env, devs);
+      const int d = m->cursor - 2;
+      if (d < n) {
+        memcpy(m->bt_addr, devs[d].addr, sizeof(m->bt_addr));
+        snprintf(m->bt_name, sizeof(m->bt_name), "%s", devs[d].name);
+        go(m, MENU_BT_DEVICE, 0);
+      }
+    }
+    break;
+  case MENU_BT_DEVICE: {
+    menu_bt_device_t dev;
+    if (bt_find(m, env, &dev) < 0) {
+      bt_open_list(m, 0);
+      break;
+    }
+    if (!env->bt_ready()) {
+      break;
+    }
+    if (dev.connected && m->cursor == 0) {
+      env->bt_disconnect();
+    } else {
+      go(m, MENU_BT_FORGET, 0);
+    }
+    break;
+  }
+  case MENU_BT_FORGET:
+    env->bt_forget(m->bt_addr);
+    bt_open_list(m, 2);
     break;
   default:
     break;
@@ -656,6 +755,18 @@ static void back(menu_t *m, const menu_env_t *env) {
     break;
   case MENU_SENDSPIN:
     go(m, MENU_STREAMING, streaming_index(env, ST_SENDSPIN));
+    break;
+  case MENU_BLUETOOTH:
+    go(m, MENU_STREAMING, streaming_index(env, ST_BLUETOOTH));
+    break;
+  case MENU_BT_DEVICE: {
+    menu_bt_device_t dev;
+    const int i = bt_find(m, env, &dev);
+    bt_open_list(m, i < 0 ? 0 : 2 + i);
+    break;
+  }
+  case MENU_BT_FORGET:
+    go(m, MENU_BT_DEVICE, bt_page_connected(m, env) ? 1 : 0);
     break;
   case MENU_ABOUT:
     go(m, MENU_ROOT, 0);
@@ -687,6 +798,9 @@ bool menu_input(menu_t *m, menu_input_t in, int repeat, const menu_env_t *env) {
     return true;
   }
   const int rows = row_count(m, env);
+  if (rows > 0 && m->cursor >= rows) {
+    m->cursor = rows - 1; // a device went away under the cursor
+  }
   switch (in) {
   case MENU_IN_UP:
     if (m->cursor > 0) {
@@ -718,6 +832,7 @@ bool menu_input(menu_t *m, menu_input_t in, int repeat, const menu_env_t *env) {
   default:
     break;
   }
+  bt_scroll(m);
   return true;
 }
 
@@ -795,8 +910,7 @@ void menu_view(const menu_t *m, const menu_env_t *env, ui_menu_t *v) {
         add_row(v, UI_ROW_LINK, "AirPlay", env->get_airplay_v1() ? "v1" : "v2");
         break;
       case ST_BLUETOOTH:
-        add_row(v, UI_ROW_TOGGLE, "Bluetooth", env->bt_enabled() ? "On" : "Off")
-            ->dimmed = radio_locked(env, ST_BLUETOOTH);
+        add_row(v, UI_ROW_LINK, "Bluetooth", env->bt_enabled() ? "On" : "Off");
         break;
       case ST_SENDSPIN:
         add_row(v, UI_ROW_LINK, "Sendspin",
@@ -822,9 +936,72 @@ void menu_view(const menu_t *m, const menu_env_t *env, ui_menu_t *v) {
       snprintf(v->note, sizeof(v->note),
                "AirPlay and Sendspin start once Wi-Fi is on.");
     }
-    set_hints(v, "A" DOT "ON/OFF", "B" DOT "BACK", NULL, NULL);
+    set_hints(v, "A" DOT "OPEN", "B" DOT "BACK", NULL, NULL);
     break;
   }
+  case MENU_BLUETOOTH: {
+    snprintf(v->title, sizeof(v->title), "STREAMING" SEP "BLUETOOTH");
+    v->kind = UI_PAGE_BLUETOOTH;
+    const bool on = bt_on(env);
+    add_row(v, UI_ROW_TOGGLE, "Bluetooth", on ? "On" : "Off")->dimmed =
+        radio_locked(env, ST_BLUETOOTH);
+    add_row(v, UI_ROW_TOGGLE, "Visible for pairing",
+            env->bt_visible() ? "On" : "Off")
+        ->dimmed = !on;
+    menu_bt_device_t devs[MENU_BT_DEVICES];
+    const int n = bt_list(env, devs);
+    for (int i = m->list_first; i < n && i < m->list_first + BT_SHOWN; i++) {
+      // The connected device says so where the others have a chevron.
+      const char *state = devs[i].connected    ? "Connected"
+                          : devs[i].connecting ? "Connecting\xE2\x80\xA6"
+                                               : NULL;
+      add_row(v, state ? UI_ROW_TOGGLE : UI_ROW_LINK, devs[i].name, state)
+          ->dimmed = !on;
+    }
+    v->cursor =
+        (int8_t)(m->cursor < 2 ? m->cursor : 2 + m->cursor - 2 - m->list_first);
+    if (n == 0) {
+      snprintf(v->note, sizeof(v->note), "No paired devices yet.");
+    }
+    set_hints(v, "A" DOT "OPEN", "B" DOT "BACK", NULL, NULL);
+    break;
+  }
+  case MENU_BT_DEVICE: {
+    snprintf(v->title, sizeof(v->title), "BLUETOOTH" SEP "DEVICE");
+    v->kind = UI_PAGE_BT_DEVICE;
+    menu_bt_device_t dev = {0};
+    const bool found = bt_find(m, env, &dev) >= 0;
+    snprintf(v->kb_text, sizeof(v->kb_text), "%s",
+             found ? dev.name : m->bt_name);
+    snprintf(v->kb_label, sizeof(v->kb_label), "%s",
+             !found           ? "Not paired"
+             : dev.connected  ? "Connected"
+             : dev.connecting ? "Connecting\xE2\x80\xA6"
+                              : "Paired, not connected");
+    const bool ready = found && env->bt_ready();
+    if (dev.connected) {
+      add_row(v, UI_ROW_TOGGLE, "Disconnect", NULL)->dimmed = !ready;
+    }
+    add_row(v, UI_ROW_TOGGLE, "Forget this device", NULL)->dimmed = !ready;
+    if (!bt_on(env)) {
+      snprintf(v->note, sizeof(v->note), "Bluetooth is off.");
+    } else if (!env->bt_ready()) {
+      snprintf(v->note, sizeof(v->note),
+               "Bluetooth waits while AirPlay or Sendspin plays.");
+    } else if (!dev.connected) {
+      snprintf(v->note, sizeof(v->note),
+               "Connect from the phone to play here.");
+    }
+    set_hints(v, "A" DOT "CHOOSE", "B" DOT "BACK", NULL, NULL);
+    break;
+  }
+  case MENU_BT_FORGET:
+    snprintf(v->title, sizeof(v->title), "BLUETOOTH" SEP "DEVICE");
+    v->kind = UI_PAGE_BT_FORGET;
+    snprintf(v->kb_text, sizeof(v->kb_text), "Forget %s?", m->bt_name);
+    snprintf(v->note, sizeof(v->note), "It has to pair again to play here.");
+    v->cursor = -1;
+    break;
   case MENU_SENDSPIN: {
     snprintf(v->title, sizeof(v->title), "STREAMING" SEP "SENDSPIN");
     add_row(v, UI_ROW_TOGGLE, "Sendspin",

@@ -62,6 +62,9 @@ typedef enum {
   UI_PAGE_EQ_PRO,      ///< response curve, channel, the filter list
   UI_PAGE_EQ_FILTER,   ///< one filter's curve and settings
   UI_PAGE_SENDSPIN,    ///< on/off, pairing PIN (kb_text), server (kb_label)
+  UI_PAGE_BLUETOOTH,   ///< on/off, visible, then "PAIRED DEVICES" (rows 2-)
+  UI_PAGE_BT_DEVICE,   ///< name (kb_text), state (kb_label), two actions
+  UI_PAGE_BT_FORGET,   ///< the question (kb_text), A forgets, B cancels
 } ui_page_kind_t;
 
 #define UI_EQ_BANDS 15
@@ -150,6 +153,7 @@ typedef enum {
   UI_R22,
   UI_R24,
   UI_R26,
+  UI_R28,
   UI_R30,
   UI_R38,
   UI_S10,

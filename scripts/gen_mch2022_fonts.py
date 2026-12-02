@@ -50,6 +50,7 @@ FONTS = [
     ("r22", "Regular", 22, TEXT),
     ("r24", "Regular", 24, TEXT),
     ("r26", "Regular", 26, TEXT),
+    ("r28", "Regular", 28, TEXT),
     ("r30", "Regular", 30, TEXT),
     ("r38", "Regular", 38, TEXT),
     ("s10", "SemiBold", 10, TEXT),

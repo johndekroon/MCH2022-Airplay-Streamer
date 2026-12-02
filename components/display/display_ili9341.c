@@ -180,6 +180,7 @@ FONT(r20);
 FONT(r22);
 FONT(r24);
 FONT(r26);
+FONT(r28);
 FONT(r30);
 FONT(r38);
 FONT(s10);
@@ -193,8 +194,9 @@ static void load_fonts(void) {
   const uint8_t *const fonts[UI_FONT_COUNT] = {
       mch2022_font_r13, mch2022_font_r15, mch2022_font_r16, mch2022_font_r18,
       mch2022_font_r20, mch2022_font_r22, mch2022_font_r24, mch2022_font_r26,
-      mch2022_font_r30, mch2022_font_r38, mch2022_font_s10, mch2022_font_s11,
-      mch2022_font_s12, mch2022_font_s13, mch2022_font_m12, mch2022_font_l58,
+      mch2022_font_r28, mch2022_font_r30, mch2022_font_r38, mch2022_font_s10,
+      mch2022_font_s11, mch2022_font_s12, mch2022_font_s13, mch2022_font_m12,
+      mch2022_font_l58,
   };
   for (int i = 0; i < UI_FONT_COUNT; i++) {
     ui_set_font((ui_font_t)i, fonts[i]);
@@ -658,6 +660,39 @@ static void env_set_bt_enabled(bool on) {
   settings_set_bt_enabled(on);
   bt_coex_post(on ? BT_COEX_EVT_USER_ON : BT_COEX_EVT_USER_OFF);
 }
+
+static bool env_bt_visible(void) {
+  return settings_bt_visible();
+}
+
+static void env_set_bt_visible(bool on) {
+  bt_a2dp_sink_set_visible(on);
+}
+
+static bool env_bt_ready(void) {
+  return settings_bt_enabled() && !bt_a2dp_sink_is_suspended();
+}
+
+static int env_bt_devices(menu_bt_device_t *out, int max) {
+  bt_a2dp_device_t devs[MENU_BT_DEVICES];
+  const int n =
+      bt_a2dp_sink_devices(devs, max < MENU_BT_DEVICES ? max : MENU_BT_DEVICES);
+  for (int i = 0; i < n; i++) {
+    memcpy(out[i].addr, devs[i].addr, sizeof(out[i].addr));
+    snprintf(out[i].name, sizeof(out[i].name), "%s", devs[i].name);
+    out[i].connecting = devs[i].connecting;
+    out[i].connected = devs[i].connected;
+  }
+  return n;
+}
+
+static void env_bt_disconnect(void) {
+  bt_a2dp_sink_disconnect();
+}
+
+static void env_bt_forget(const uint8_t addr[6]) {
+  bt_a2dp_sink_forget(addr);
+}
 #endif
 
 static bool env_wifi_enabled(void) {
@@ -776,6 +811,12 @@ static const menu_env_t k_env = {
 #ifdef CONFIG_BT_A2DP_ENABLE
     .bt_enabled = env_bt_enabled,
     .set_bt_enabled = env_set_bt_enabled,
+    .bt_visible = env_bt_visible,
+    .set_bt_visible = env_set_bt_visible,
+    .bt_ready = env_bt_ready,
+    .bt_devices = env_bt_devices,
+    .bt_disconnect = env_bt_disconnect,
+    .bt_forget = env_bt_forget,
 #endif
     .wifi_enabled = env_wifi_enabled,
     .set_wifi_enabled = env_set_wifi_enabled,

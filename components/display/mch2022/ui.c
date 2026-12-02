@@ -29,7 +29,7 @@
 #define OVER_Y 176 // overlays cover from here down
 
 const char *const ui_font_names[UI_FONT_COUNT] = {
-    "r13", "r15", "r16", "r18", "r20", "r22", "r24", "r26",
+    "r13", "r15", "r16", "r18", "r20", "r22", "r24", "r26", "r28",
     "r30", "r38", "s10", "s11", "s12", "s13", "m12", "l58",
 };
 
@@ -694,6 +694,52 @@ static void draw_eq_filter(gfx_t *g, const ui_menu_t *m) {
   }
 }
 
+// On/off and visibility, then the paired devices under their own heading.
+static void draw_bluetooth(gfx_t *g, const ui_menu_t *m) {
+  list_row(g, &m->rows[0], ROW_TOP, m->cursor == 0);
+  gfx_rect(g, X0, ROW_TOP + 26, COL_W, 1, C_RULE);
+  list_row(g, &m->rows[1], ROW_TOP + ROW_STEP, m->cursor == 1);
+  label(g, UI_S11, C_DIM, 0.16f, GFX_LEFT, X0, 114, 12, 0, "PAIRED DEVICES");
+  int top = 132;
+  for (int i = 2; i < m->row_count; i++) {
+    list_row(g, &m->rows[i], top, i == m->cursor);
+    if (i + 1 < m->row_count) {
+      gfx_rect(g, X0, top + 26, COL_W, 1, C_RULE);
+    }
+    top += ROW_STEP;
+  }
+  if (m->note[0]) {
+    text(g, UI_R15, C_DIM, X0, 132, 20, COL_W, m->note);
+  }
+}
+
+// One device: its name, how it is, then disconnect (while connected) and
+// forget.
+static void draw_bt_device(gfx_t *g, const ui_menu_t *m) {
+  text(g, UI_R28, C_WHITE, X0, 48, 32, COL_W, m->kb_text);
+  text(g, UI_R15, C_LILAC, X0, 82, 18, COL_W, m->kb_label);
+  int top = 118;
+  for (int i = 0; i < m->row_count; i++) {
+    list_row(g, &m->rows[i], top, m->cursor == i);
+    if (i + 1 < m->row_count) {
+      gfx_rect(g, X0, top + 26, COL_W, 1, C_RULE);
+    }
+    top += ROW_STEP;
+  }
+  if (m->note[0]) {
+    gfx_style_t ns = style(UI_R13, NOTE_TEXT, 0.0f);
+    gfx_text_wrap(g, &ns, X0, top + 2, 16, COL_W, 2, m->note);
+  }
+}
+
+// Are you sure: the question, what it means, and the two keys.
+static void draw_bt_forget(gfx_t *g, const ui_menu_t *m) {
+  text(g, UI_R28, C_WHITE, X0, 52, 32, COL_W, m->kb_text);
+  text(g, UI_R16, C_LILAC, X0, 90, 20, COL_W, m->note);
+  key_hint(g, 150, "A", "FORGET", C_YELLOW);
+  key_hint(g, 178, "B", "CANCEL", C_DIM);
+}
+
 static void draw_sendspin(gfx_t *g, const ui_menu_t *m) {
   list_row(g, &m->rows[0], ROW_TOP, m->cursor == 0);
   gfx_rect(g, X0, 76, COL_W, 1, C_RULE);
@@ -731,6 +777,15 @@ static void draw_menu(gfx_t *g, const ui_state_t *st) {
     break;
   case UI_PAGE_SENDSPIN:
     draw_sendspin(g, m);
+    break;
+  case UI_PAGE_BLUETOOTH:
+    draw_bluetooth(g, m);
+    break;
+  case UI_PAGE_BT_DEVICE:
+    draw_bt_device(g, m);
+    break;
+  case UI_PAGE_BT_FORGET:
+    draw_bt_forget(g, m);
     break;
   default:
     break;

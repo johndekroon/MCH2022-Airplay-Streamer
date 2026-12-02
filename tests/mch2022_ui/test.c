@@ -269,6 +269,45 @@ static bool bt_enabled(void) {
 static void set_bt_enabled(bool on) {
   s_bt = on;
 }
+
+// Five paired devices, the first connected: more than the page shows.
+static bool s_visible = true;
+static menu_bt_device_t s_devs[5] = {
+    {{1, 1, 1, 1, 1, 1}, "John\xE2\x80\x99s iPhone", false, true},
+    {{2, 2, 2, 2, 2, 2}, "Pixel 8", false, false},
+    {{3, 3, 3, 3, 3, 3}, "MacBook Pro", false, false},
+    {{4, 4, 4, 4, 4, 4}, "Kitchen tablet", false, false},
+    {{5, 5, 5, 5, 5, 5}, "A phone with a long name, too", false, false},
+};
+static int s_dev_count = 5;
+static bool s_disconnected;
+static bool bt_visible(void) {
+  return s_visible;
+}
+static void set_bt_visible(bool on) {
+  s_visible = on;
+}
+static bool bt_ready(void) {
+  return s_bt;
+}
+static int bt_devices(menu_bt_device_t *out, int max) {
+  const int n = s_dev_count < max ? s_dev_count : max;
+  memcpy(out, s_devs, sizeof(s_devs[0]) * (size_t)n);
+  return n;
+}
+static void bt_disconnect(void) {
+  s_disconnected = true;
+}
+static void bt_forget(const uint8_t addr[6]) {
+  for (int i = 0; i < s_dev_count; i++) {
+    if (s_devs[i].addr[0] == addr[0]) {
+      memmove(&s_devs[i], &s_devs[i + 1],
+              sizeof(s_devs[0]) * (size_t)(s_dev_count - i - 1));
+      s_dev_count--;
+      return;
+    }
+  }
+}
 static bool wifi_enabled(void) {
   return s_wifi;
 }
@@ -300,6 +339,12 @@ static const menu_env_t k_env = {
     .set_airplay_v1 = set_v1,
     .bt_enabled = bt_enabled,
     .set_bt_enabled = set_bt_enabled,
+    .bt_visible = bt_visible,
+    .set_bt_visible = set_bt_visible,
+    .bt_ready = bt_ready,
+    .bt_devices = bt_devices,
+    .bt_disconnect = bt_disconnect,
+    .bt_forget = bt_forget,
     .wifi_enabled = wifi_enabled,
     .set_wifi_enabled = set_wifi_enabled,
     .sendspin_enabled = sendspin_enabled,
@@ -498,21 +543,76 @@ static void test_menu(void) {
   press(MENU_IN_B);
   assert(s_menu.page == MENU_STREAMING && s_menu.cursor == 0);
 
-  // Bluetooth off, then Wi-Fi cannot go: the last radio stays on.
+  // Bluetooth has a page of its own.
   row(1);
   press(MENU_IN_A);
+  assert(s_menu.page == MENU_BLUETOOTH && s_menu.cursor == 0);
+  render_menu("menu-bluetooth");
+  press(MENU_IN_DOWN);
+  press(MENU_IN_A);
+  assert(!s_visible);
+  press(MENU_IN_A);
+  assert(s_visible);
+  // Down the list: the window follows past the third device.
+  for (int i = 0; i < 6; i++) {
+    press(MENU_IN_DOWN);
+  }
+  assert(s_menu.cursor == 6 && s_menu.list_first == 2);
+  render_menu("menu-bluetooth-scrolled");
+  // The connected device: disconnect, or forget.
+  row(2);
+  assert(s_menu.list_first == 0);
+  press(MENU_IN_A);
+  assert(s_menu.page == MENU_BT_DEVICE);
+  render_menu("menu-bt-device-connected");
+  press(MENU_IN_A);
+  assert(s_disconnected);
+  press(MENU_IN_B);
+  assert(s_menu.page == MENU_BLUETOOTH && s_menu.cursor == 2);
+  // One that is not: only forget, after the question.
+  row(3);
+  press(MENU_IN_A);
+  render_menu("menu-bt-device");
+  press(MENU_IN_DOWN); // a single row
+  assert(s_menu.cursor == 0);
+  press(MENU_IN_A);
+  assert(s_menu.page == MENU_BT_FORGET);
+  render_menu("menu-bt-forget");
+  press(MENU_IN_B);
+  assert(s_menu.page == MENU_BT_DEVICE && s_menu.cursor == 0);
+  press(MENU_IN_A);
+  press(MENU_IN_A);
+  assert(s_dev_count == 4 && s_menu.page == MENU_BLUETOOTH);
+
+  // Bluetooth off, then Wi-Fi cannot go: the last radio stays on.
+  row(0);
+  press(MENU_IN_A);
   assert(!s_bt);
+  render_menu("menu-bluetooth-off");
+  row(2);
+  press(MENU_IN_A); // devices wait for Bluetooth
+  assert(s_menu.page == MENU_BLUETOOTH);
+  press(MENU_IN_B);
+  assert(s_menu.page == MENU_STREAMING && s_menu.cursor == 1);
   row(4);
   press(MENU_IN_A);
   assert(s_wifi);
   render_menu("menu-streaming-bt-off");
   row(1);
   press(MENU_IN_A);
+  press(MENU_IN_A);
   assert(s_bt);
+  press(MENU_IN_B);
   row(4);
   press(MENU_IN_A); // Wi-Fi off now Bluetooth is on
   assert(!s_wifi);
   render_menu("menu-streaming-wifi-off");
+  row(1);
+  press(MENU_IN_A);
+  press(MENU_IN_A); // and now Bluetooth cannot go
+  assert(s_bt);
+  press(MENU_IN_B);
+  row(4);
   press(MENU_IN_A);
   assert(s_wifi);
 
