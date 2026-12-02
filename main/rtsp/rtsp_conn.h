@@ -100,3 +100,9 @@ void rtsp_conn_set_volume(rtsp_conn_t *conn, float volume_db);
  * @return Q15 fixed-point multiplier (0 = mute, 32768 = unity)
  */
 int32_t rtsp_conn_get_volume_q15(rtsp_conn_t *conn);
+
+/**
+ * The software gain for a level in dB, on AirPlay's curve: Q15, 0 at -30 dB
+ * and below, 32768 at 0 dB.
+ */
+int32_t rtsp_volume_db_to_q15(float volume_db);
