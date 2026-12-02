@@ -84,6 +84,8 @@ idf.py -p /dev/ttyUSB0 monitor
 | `louder-esp32-s3-mini` | Louder-ESP32-Mini: ESP32-S3 + TAS5805M | Bridged (PBTL) in copper: `CONFIG_TAS58XX_FORCE_PBTL` is not optional |
 | `louder-esp32-s3-mini-uac` | Same, as a USB speaker | Extends louder-esp32-s3-mini + `defaults.uac` |
 | `flow3r` | flow3r badge: ESP32-S3 + MAX98091 + GC9A01 round display | Installs into the app slot beside flow3r recovery; upload only via `scripts/flow3r_flash.py` (never a bootloader/partition table); no OTA, web UI embedded |
+| `mch2022-bt` | MCH2022 badge: ESP32 + MS4344 DAC, RP2040 buttons | An AppFS app under the badge launcher (`CONFIG_APP_IN_APPFS`): install with mch2022-tools `app_push.py`, never `-t upload`; no OTA, NVS shared with the launcher; ILI9341 UI in the badge's colours: RGB565 frame in PSRAM drawn by `mch2022/gfx.c` + `mch2022/ui.c` with Saira Condensed (`scripts/gen_mch2022_fonts.py`), only changed rows redrawn (`ui_damage()`); the panel's cool cast is corrected on the way out (`PANEL_GAMMA`/`PANEL_GAIN_*`), so the frame and host PNGs keep the design's colours; `CONFIG_ESP32_REV_MIN_3` drops the PSRAM cache workaround, backlight through the RP2040 (`board_display_backlight()`) |
+| `mch2022-emu` | Same, for the MCH2022 QEMU emulator | QEMU's OpenCores Ethernet (`CONFIG_ETH_USE_OPENETH`) instead of Wi-Fi, no Bluetooth |
 
 Bluetooth Classic only exists on the original ESP32, so the S3 revision of a board never has a `-bt` environment.
 
@@ -166,6 +168,8 @@ components/
 │   ├── display.c           # Common display API
 │   ├── display_st7789.c    # ST7789 TFT with LVGL 9 rendering (ESP32-S3)
 │   ├── display_gc9a01.c    # GC9A01 round TFT (flow3r): panel, backlight, state collection
+│   ├── display_ili9341.c   # ILI9341 (MCH2022 badge): panel, state collection, redraws changed rows, sends changed 8-row bands
+│   ├── mch2022/            # MCH2022 UI: gfx.c (RGB565 shapes + anti-aliased text), ui.c (screens), fonts/ (Saira Condensed blobs; host-rendered by tests/mch2022_ui)
 │   ├── round_ui.c          # Pure-LVGL round now-playing UI (host-rendered by tests/round_ui)
 │   └── display_stub.c      # No-op stub when display disabled
 ├── boards/                 # Board support (HAL) + partition tables
@@ -181,7 +185,8 @@ components/
 │   ├── hifi-esp32-plus/    # PCM5122 over I2C: HiFi-ESP32-Plus(-S3), Amped-ESP32-Plus(-S3)
 │   ├── loud-esp32/         # Loud-ESP32(-S3), Loud-Esparagus, Esparagus-Echo, Amped-ESP32(-S3), Amped-Esparagus (RTSP-gated amp enable pin)
 │   ├── esparagus-audio-brick/ # Esparagus Audio Brick (ESP32/S3 + TAS58xx + W5500)
-│   └── flow3r/             # flow3r badge: port expanders, shoulder buttons, LED ring, battery, settings import
+│   ├── flow3r/             # flow3r badge: port expanders, shoulder buttons, LED ring, battery, settings import
+│   └── mch2022/            # MCH2022 badge: RP2040 buttons/battery/backlight, launcher Wi-Fi import, exit to launcher
 ├── spiffs_storage/         # SPIFFS filesystem mount (stores web pages + DSP configs)
 ├── audio-resampler/        # sinc-based audio resampler (44.1→48kHz)
 └── board_utils/            # Board-level utilities
@@ -244,7 +249,7 @@ scripts/lint.sh            # Run clang-tidy on all C/H files
 scripts/lint.sh --fix      # Attempt to auto-fix clang-tidy issues
 ```
 
-**Host tests**: `tests/pcm51xx/run.py`, `tests/tas5805m_rate/run.py`, `tests/ptp_clock/run.py`, `tests/audio_eq/run.py`, `tests/rtp_resend/run.py`, `tests/bplist/run.py`, `tests/husb238a/run.py`, `tests/audio_scheduler/run.py`, `tests/audio_timeline/run.py`, `tests/tas58xx_peak/run.py`, `tests/tas58xx_bq/run.py`, `tests/max98091/run.py`, `tests/flow3r_buttons/run.py`, `tests/flow3r_board/run.py`, `tests/flow3r_flash/run.py`, `tests/rtsp_remote/run.py`, `tests/le_audio_bis/run.py` and `tests/le_audio_crypto/run.py` compile the real driver, TAS5805M filter-rate, PTP filter, EQ, resend-tracker, binary-plist, USB-PD trigger, scheduler, timeline, filter-peak and TAS58xx filter-design code with the host C compiler, using small mocks where needed, and run in CI's `format-check` job. The TAS5805M suite also uses Node.js to check the actual EQ page and driver/UI round trips. `tests/bq_page/run.py` also needs Node.js: it lifts the filter code out of `data/www/bq.html` and checks the page draws exactly what the firmware designs. `tests/max98091/run.py` also compiles the flow3r firmware's own codec driver (vendored in `tests/max98091/flow3r_ref/`) and checks both leave the codec in the same state. `tests/rtsp_remote/run.py` runs the AirPlay 2 event channel (remote control) against a sender played by Python with its own HKDF and ChaCha20-Poly1305; it needs libsodium via pkg-config and skips without it. `tests/le_audio_crypto/run.py` checks BIG encryption against RFC 4493, the Core spec's h6/h7 samples and NIST CCM; it needs an Mbed TLS 4 install in `MBEDTLS_PREFIX` and skips without one. `tests/round_ui/run.py` builds LVGL from `managed_components/` for the host and renders every flow3r screen to PNGs in `tests/round_ui/out/`, failing if anything is drawn outside the round panel. There is no test framework beyond that; everything else needs testing on hardware.
+**Host tests**: `tests/pcm51xx/run.py`, `tests/tas5805m_rate/run.py`, `tests/ptp_clock/run.py`, `tests/audio_eq/run.py`, `tests/rtp_resend/run.py`, `tests/bplist/run.py`, `tests/husb238a/run.py`, `tests/audio_scheduler/run.py`, `tests/audio_timeline/run.py`, `tests/tas58xx_peak/run.py`, `tests/tas58xx_bq/run.py`, `tests/max98091/run.py`, `tests/flow3r_buttons/run.py`, `tests/mch2022_buttons/run.py`, `tests/flow3r_board/run.py`, `tests/flow3r_flash/run.py`, `tests/rtsp_remote/run.py`, `tests/le_audio_bis/run.py` and `tests/le_audio_crypto/run.py` compile the real driver, TAS5805M filter-rate, PTP filter, EQ, resend-tracker, binary-plist, USB-PD trigger, scheduler, timeline, filter-peak and TAS58xx filter-design code with the host C compiler, using small mocks where needed, and run in CI's `format-check` job. The TAS5805M suite also uses Node.js to check the actual EQ page and driver/UI round trips. `tests/bq_page/run.py` also needs Node.js: it lifts the filter code out of `data/www/bq.html` and checks the page draws exactly what the firmware designs. `tests/max98091/run.py` also compiles the flow3r firmware's own codec driver (vendored in `tests/max98091/flow3r_ref/`) and checks both leave the codec in the same state. `tests/rtsp_remote/run.py` runs the AirPlay 2 event channel (remote control) against a sender played by Python with its own HKDF and ChaCha20-Poly1305; it needs libsodium via pkg-config and skips without it. `tests/le_audio_crypto/run.py` checks BIG encryption against RFC 4493, the Core spec's h6/h7 samples and NIST CCM; it needs an Mbed TLS 4 install in `MBEDTLS_PREFIX` and skips without one. `tests/round_ui/run.py` builds LVGL from `managed_components/` for the host and renders every flow3r screen to PNGs in `tests/round_ui/out/`, failing if anything is drawn outside the round panel. `tests/mch2022_ui/run.py` does the same for the MCH2022 badge's screens (`components/display/mch2022/` with the real fonts, PNGs in `tests/mch2022_ui/out/`), failing if anything is drawn in the side margins. There is no test framework beyond that; everything else needs testing on hardware.
 
 ## flow3r notes
 

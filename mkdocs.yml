@@ -119,6 +119,7 @@ nav:
       - Louder-ESP32: boards/louder-esp32.md
       - Seeed XIAO ESP32-C5: boards/xiao-esp32c5.md
       - flow3r badge: boards/flow3r.md
+      - MCH2022 badge: boards/mch2022.md
       - Custom board: boards/custom.md
   - Features:
       - Bluetooth A2DP: features/bluetooth.md

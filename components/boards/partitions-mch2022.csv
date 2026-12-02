@@ -1,0 +1,12 @@
+# MCH2022 badge. Never flashed: the badge keeps the launcher's table, and this
+# firmware is a file in its AppFS. This copy mirrors that table (nvs, otadata,
+# phy_init, appfs, locfd at the same offsets) so the partition API sees what is
+# there, with the launcher's two OTA slots merged into one app slot to give the
+# build its real size limit (an app the launcher can store is at most this).
+# Name,     Type, SubType,  Offset,   Size
+nvs,        data, nvs,      0x9000,   16K
+otadata,    data, ota,      0xD000,   8K
+phy_init,   data, phy,      0xF000,   4K
+factory,    app,  factory,  0x10000,  3200K
+appfs,      0x43, 3,        0x330000, 8000K
+locfd,      data, fat,      0xB00000, 5120K

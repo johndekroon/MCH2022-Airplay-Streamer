@@ -1,0 +1,77 @@
+# MCH2022 badge: ESP32-WROVER-E (16 MB flash, PSRAM), MS4344 (CS4344-type)
+# I2S DAC with amplifier, ILI9341 320x240 LCD, RP2040 co-processor for the
+# buttons, backlight and battery. Runs as an app from the badge launcher's
+# AppFS. Layered after sdkconfig.defaults (and sdkconfig.defaults.bt).
+CONFIG_BOARD_MCH2022=y
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="16MB"
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+
+# The launcher's table is what is on the badge; this one only tells the build
+# how much room the app has. See the file for why it is never flashed.
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="components/boards/partitions-mch2022.csv"
+
+# ESP-IDF guards every flash write against the running app's partition by
+# asking esp_ota_get_running_partition(), which aborts for an app that runs
+# from AppFS (there is no such partition). The first NVS write (the Wi-Fi
+# driver's) then takes the badge down. Nothing here writes to AppFS or the
+# partition table, so the guard goes.
+CONFIG_SPI_FLASH_DANGEROUS_WRITE_ALLOWED=y
+
+# Logs on UART0, which the RP2040 bridges to the first USB serial port.
+CONFIG_DEFAULT_DEVICE_NAME="MCH2022 badge"
+CONFIG_DEFAULT_AP_SSID="MCH2022-AirPlay"
+
+# I2S to the DAC (MCLK 0, BCLK 4, LRCK 12, DOUT 13), standard I2S framing. The
+# MS4344 needs the master clock; GPIO0 is one of the pins that can carry it.
+# No volume control in the DAC, so volume is applied in software.
+CONFIG_I2S_SCK_IO=0
+CONFIG_I2S_BCK_IO=4
+CONFIG_I2S_WS_IO=12
+CONFIG_I2S_DO_IO=13
+CONFIG_I2S_GND_IO=-1
+CONFIG_OUTPUT_SAMPLE_RATE_44100=y
+
+# The LCD, buttons, backlight and battery belong to the board code; the
+# generic GPIO buttons, LEDs and battery ADC stay off.
+CONFIG_LED_STATUS_GPIO=-1
+CONFIG_LED_ERROR_GPIO=-1
+CONFIG_LED_RGB_GPIO=-1
+CONFIG_BAT_CHANNEL=-1
+# ILI9341 on VSPI, drawn with u8g2 (no LVGL on the original ESP32). The
+# backlight is a register of the RP2040 (board_display_backlight()).
+CONFIG_DISPLAY_ENABLED=y
+CONFIG_DISPLAY_DRIVER_ILI9341=y
+CONFIG_DISPLAY_BUS_SPI=y
+CONFIG_DISPLAY_SPI_CLK=18
+CONFIG_DISPLAY_SPI_MOSI=23
+CONFIG_DISPLAY_SPI_CS=32
+CONFIG_DISPLAY_SPI_DC=33
+CONFIG_DISPLAY_SPI_RST=25
+CONFIG_DISPLAY_BRIGHTNESS=100
+
+# Sendspin is built in but off until switched on in Settings › Streaming:
+# its timeline and decoders only take memory once it runs.
+
+# Bluetooth pairing (mch2022-bt): the phone and the screen show the same
+# number and A pairs, B refuses, instead of a fixed PIN to type in.
+CONFIG_BT_SSP_ENABLED=y
+CONFIG_BT_SSP_CONFIRM_ON_DEVICE=y
+
+# Offer AAC over Bluetooth (an iPhone then sends it instead of SBC): the stack
+# hands over the frames and a2dp_sink.c decodes them with esp_audio_codec.
+CONFIG_BT_A2DP_USE_EXTERNAL_CODEC=y
+CONFIG_BT_A2DP_CODEC_AAC_ENABLED=y
+CONFIG_BT_A2DP_SEP_NUM_MAX=2
+
+# Every MCH2022 badge has an ESP32-WROVER-E, chip revision 3: no PSRAM cache
+# workaround (a memw after every PSRAM store, which made drawing into the
+# frame in PSRAM several times slower).
+CONFIG_ESP32_REV_MIN_3=y
+
+# Cover art (ask senders for it, decode it for the now-playing screen).
+CONFIG_ENABLE_AIRPLAY_ARTWORK=y
+
+# The equaliser in the settings menu plays through the software EQ (the /bq
+# page's sections, in software: the MS4344 has no DSP).
+CONFIG_SOFTWARE_EQ=y

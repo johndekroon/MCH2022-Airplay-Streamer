@@ -152,6 +152,11 @@ menu "Board Configuration"
             depends on IDF_TARGET_ESP32S3
             select DAC_MAX98091
 
+        config BOARD_MCH2022
+            bool "MCH2022 badge (ESP32, CS4344-type DAC, RP2040 buttons)"
+            depends on IDF_TARGET_ESP32
+            select APP_IN_APPFS
+
     endchoice
 
     config BOARD_TARGET_PATH
@@ -191,6 +196,7 @@ menu "Board Configuration"
         default "loud-esp32" if BOARD_AMPED_ESPARAGUS
         default "amped-esparagus-plus-s3" if BOARD_AMPED_ESPARAGUS_PLUS_S3
         default "flow3r" if BOARD_FLOW3R
+        default "mch2022" if BOARD_MCH2022
 
     config BOARD_TEST_HOOKS
         bool "Test hooks: simulated button presses over HTTP"
@@ -210,6 +216,15 @@ menu "Board Configuration"
             partition (read only) and take over its Wi-Fi network when none
             is configured here yet, its hostname as the AirPlay name when
             that was changed from "flow3r", and its "Swap Buttons" choice.
+
+    config MCH2022_IMPORT_WIFI
+        bool "Use the launcher's Wi-Fi network"
+        depends on BOARD_MCH2022
+        default y
+        help
+            At boot, take over the Wi-Fi network the MCH2022 launcher has
+            stored in NVS (namespace "system") when none is configured here
+            yet. Networks with a username (WPA2-Enterprise) are skipped.
 
     config BOARD_SQUEEZEAMP_COMMON
         bool
