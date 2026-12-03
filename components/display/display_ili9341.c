@@ -88,7 +88,7 @@ static const char *TAG = "display_ili9341";
 #define CMD_MADCTL 0x36
 
 // MADCTL: row/column exchange for landscape, BGR panel; flipped turns it
-// upside down (MX|MY), as the launcher's rotation 3 does.
+// upside down (MX|MY), for a badge held that way (board_display_upside_down()).
 #define MADCTL_LANDSCAPE 0x28
 #define MADCTL_FLIPPED   0xE8
 
@@ -134,6 +134,13 @@ static esp_err_t panel_cmd(uint8_t cmd, const void *data, size_t len) {
   return esp_lcd_panel_io_tx_param(s_io, cmd, data, len);
 }
 
+// Takes effect for what is written next: the panel's memory keeps the old
+// picture until the frame is sent again.
+static void panel_turn(bool upside_down) {
+  uint8_t madctl = upside_down ? MADCTL_FLIPPED : MADCTL_LANDSCAPE;
+  panel_cmd(CMD_MADCTL, &madctl, 1);
+}
+
 static esp_err_t panel_init(void) {
 #if CONFIG_DISPLAY_SPI_RST >= 0
   gpio_set_direction(CONFIG_DISPLAY_SPI_RST, GPIO_MODE_OUTPUT);
@@ -148,8 +155,7 @@ static esp_err_t panel_init(void) {
       return err;
     }
   }
-  uint8_t madctl = MADCTL_LANDSCAPE;
-  panel_cmd(CMD_MADCTL, &madctl, 1);
+  panel_turn(board_display_upside_down());
   panel_cmd(CMD_SLPOUT, NULL, 0);
   vTaskDelay(pdMS_TO_TICKS(120));
   return ESP_OK;
@@ -898,6 +904,7 @@ static void display_task(void *arg) {
   ui_mode_t last_mode = UI_SETUP;
   bool lit = true;
   bool backlight_on = false; // display_init() leaves it to the first frame
+  bool upside_down = board_display_upside_down(); // as panel_init() set it
   int last_volume = -1;
   bool last_muted = false;
 
@@ -940,6 +947,15 @@ static void display_task(void *arg) {
     }
     last_volume = st->volume_percent;
     last_muted = st->muted;
+
+    // The badge turned over: the same frame, sent again the other way up.
+    if (board_display_upside_down() != upside_down) {
+      upside_down = !upside_down;
+      panel_turn(upside_down);
+      s_band_valid = false;
+      s_drawn_valid = false;
+      wake = true;
+    }
 
     if (wake) {
       last_activity_ms = now;

@@ -102,6 +102,15 @@ int mch2022_buttons_update(mch2022_buttons_t *buttons, uint8_t in1, uint8_t in2,
   return count;
 }
 
+uint8_t mch2022_buttons_turn_over(uint8_t in2) {
+  uint8_t out = in2 & (uint8_t)~DIRECTIONS;
+  out |= (in2 & MCH2022_IN2_UP) ? MCH2022_IN2_DOWN : 0;
+  out |= (in2 & MCH2022_IN2_DOWN) ? MCH2022_IN2_UP : 0;
+  out |= (in2 & MCH2022_IN2_LEFT) ? MCH2022_IN2_RIGHT : 0;
+  out |= (in2 & MCH2022_IN2_RIGHT) ? MCH2022_IN2_LEFT : 0;
+  return out;
+}
+
 bool mch2022_buttons_repeating(const mch2022_buttons_t *buttons) {
   return (buttons->in2 & buttons->held) != 0;
 }

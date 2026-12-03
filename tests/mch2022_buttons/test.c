@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "mch2022_buttons.h"
+#include "mch2022_orientation.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -114,6 +115,47 @@ int main(void) {
   hold(MCH2022_IN1_B, MCH2022_IN2_RIGHT, 60);
   assert(count(MCH2022_ACTION_MUTE_TOGGLE) == 1 &&
          count(MCH2022_ACTION_NEXT) == 1);
+
+  // Upside down the joystick turns with the screen; the press stays.
+  assert(mch2022_buttons_turn_over(MCH2022_IN2_UP) == MCH2022_IN2_DOWN);
+  assert(mch2022_buttons_turn_over(MCH2022_IN2_DOWN) == MCH2022_IN2_UP);
+  assert(mch2022_buttons_turn_over(MCH2022_IN2_LEFT | MCH2022_IN2_PRESS) ==
+         (MCH2022_IN2_RIGHT | MCH2022_IN2_PRESS));
+  assert(mch2022_buttons_turn_over(MCH2022_IN2_RIGHT) == MCH2022_IN2_LEFT);
+  for (int in2 = 0; in2 < 256; in2++) {
+    assert(mch2022_buttons_turn_over(
+               mch2022_buttons_turn_over((uint8_t)in2)) == in2);
+  }
+
+  // Orientation: the first reading counts at once, if clear.
+  mch2022_orientation_t o;
+  mch2022_orientation_init(&o, -950);
+  assert(o.upside_down);
+  mch2022_orientation_init(&o, 0); // flat: upright
+  assert(!o.upside_down);
+
+  // A turn takes READINGS readings in a row; a single one is a shake.
+  mch2022_orientation_init(&o, 981);
+  assert(!mch2022_orientation_update(&o, -981));
+  assert(!mch2022_orientation_update(&o, 981));
+  for (int i = 1; i < MCH2022_ORIENTATION_READINGS; i++) {
+    assert(!mch2022_orientation_update(&o, -981));
+  }
+  assert(!o.upside_down);
+  assert(mch2022_orientation_update(&o, -981));
+  assert(o.upside_down);
+
+  // Flat, on its side or only half turned: it stays as it was.
+  const int unclear[] = {0, 300, -300, 499, -499, 0};
+  for (size_t i = 0; i < sizeof(unclear) / sizeof(unclear[0]); i++) {
+    assert(!mch2022_orientation_update(&o, unclear[i]));
+  }
+  assert(o.upside_down);
+  for (int i = 1; i < MCH2022_ORIENTATION_READINGS; i++) {
+    assert(!mch2022_orientation_update(&o, 700));
+  }
+  assert(mch2022_orientation_update(&o, 700));
+  assert(!o.upside_down);
 
   printf("mch2022 buttons: all tests passed\n");
   return 0;

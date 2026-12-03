@@ -71,6 +71,12 @@ int mch2022_buttons_update(mch2022_buttons_t *buttons, uint8_t in1, uint8_t in2,
                            mch2022_action_t out[MCH2022_BUTTONS_MAX_ACTIONS],
                            uint16_t repeat[MCH2022_BUTTONS_MAX_ACTIONS]);
 
+/**
+ * The joystick as seen from a badge held upside down: up is down and left is
+ * right. INPUT2's other bits pass unchanged.
+ */
+uint8_t mch2022_buttons_turn_over(uint8_t in2);
+
 /** Whether a joystick direction is held, so the caller keeps polling for
  *  repeats. */
 bool mch2022_buttons_repeating(const mch2022_buttons_t *buttons);

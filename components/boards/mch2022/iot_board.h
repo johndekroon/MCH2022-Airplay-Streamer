@@ -19,6 +19,9 @@
 #define MCH2022_I2C_SCL_GPIO 21
 #define MCH2022_I2C_HZ       400000
 
+// BNO055 orientation sensor.
+#define MCH2022_BNO055_ADDR 0x28
+
 // RP2040 co-processor: interrupt line pulled low while it has news.
 #define MCH2022_RP2040_ADDR     0x17
 #define MCH2022_RP2040_INT_GPIO 34

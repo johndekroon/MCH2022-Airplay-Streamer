@@ -88,6 +88,12 @@ void board_restart(void);
 bool board_test_action(const char *name);
 
 /**
+ * Whether the badge is held upside down, so the display turns its picture
+ * over. Only a half turn counts: flat or on its side keeps the last answer.
+ */
+bool board_display_upside_down(void);
+
+/**
  * Set the display backlight, 0 (off) to 100 percent. The badge's is a
  * register of its RP2040 co-processor, out of the display driver's reach.
  */

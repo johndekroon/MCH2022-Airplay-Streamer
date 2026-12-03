@@ -10,13 +10,15 @@
  * battery voltage are registers of the RP2040 co-processor on I2C, which pulls
  * GPIO34 low when a button changed. The register map is the one of the RP2040
  * firmware the badges run (badgeteam/mch2022-firmware-rp2040,
- * i2c_peripheral.c).
+ * i2c_peripheral.c). The BNO055 on the same bus tells which way up the badge
+ * is held, for turning the screen and the joystick over.
  */
 
 #include "iot_board.h"
 #include "display.h"
 
 #include "mch2022_buttons.h"
+#include "mch2022_orientation.h"
 #include "playback_control.h"
 #include "settings.h"
 #ifdef CONFIG_BT_SSP_CONFIRM_ON_DEVICE
@@ -35,6 +37,7 @@
 #include "nvs.h"
 #include "soc/rtc_cntl_reg.h"
 
+#include <stdatomic.h>
 #include <string.h>
 
 static const char TAG[] = "MCH2022";
@@ -48,14 +51,15 @@ static const char TAG[] = "MCH2022";
 #define RP2040_REG_ADC_VBAT_LO 13
 #define RP2040_REG_CHARGING    21
 
-#define RP2040_I2C_TIMEOUT_MS 50
-#define BUTTON_POLL_MS        50
+#define I2C_TIMEOUT_MS 50
+#define BUTTON_POLL_MS 50
 
 static bool s_initialized;
 static i2c_master_bus_handle_t s_i2c_bus;
 static i2c_master_dev_handle_t s_rp2040;
 static SemaphoreHandle_t s_input_wake;
 static QueueHandle_t s_actions;
+static atomic_bool s_upside_down;
 
 // ============================================================================
 // RP2040
@@ -63,12 +67,12 @@ static QueueHandle_t s_actions;
 
 static esp_err_t rp2040_read(uint8_t reg, uint8_t *buf, size_t len) {
   return i2c_master_transmit_receive(s_rp2040, &reg, 1, buf, len,
-                                     RP2040_I2C_TIMEOUT_MS);
+                                     I2C_TIMEOUT_MS);
 }
 
 static esp_err_t rp2040_write(uint8_t reg, uint8_t value) {
   uint8_t buf[2] = {reg, value};
-  return i2c_master_transmit(s_rp2040, buf, sizeof(buf), RP2040_I2C_TIMEOUT_MS);
+  return i2c_master_transmit(s_rp2040, buf, sizeof(buf), I2C_TIMEOUT_MS);
 }
 
 static esp_err_t rp2040_init(void) {
@@ -102,6 +106,143 @@ static esp_err_t rp2040_init(void) {
     }
   }
   return err;
+}
+
+// ============================================================================
+// Orientation (BNO055)
+// ============================================================================
+
+// The launcher leaves the BNO055 suspended. The app runs only its
+// accelerometer (ACCONLY), whose readings keep the reset default unit,
+// 0.01 m/s^2, and axes.
+#define BNO055_REG_CHIP_ID  0x00
+#define BNO055_REG_ACC_DATA 0x08 // X, Y, Z, 16 bits little-endian each
+#define BNO055_REG_PAGE_ID  0x07
+#define BNO055_REG_OPR_MODE 0x3D
+#define BNO055_REG_PWR_MODE 0x3E
+#define BNO055_CHIP_ID      0xA0
+#define BNO055_OPR_CONFIG   0x00
+#define BNO055_OPR_ACCONLY  0x01
+#define BNO055_PWR_NORMAL   0x00
+// Which accelerometer axis runs along the screen's up direction, and which
+// way: measured on a badge, which reads X = +9.4 m/s^2 held upside down.
+#define BNO055_UP_AXIS 0
+#define BNO055_UP_SIGN (-1)
+
+#define ORIENTATION_POLL_MS 200
+
+static i2c_master_dev_handle_t s_bno055;
+
+static esp_err_t bno055_write(uint8_t reg, uint8_t value) {
+  uint8_t buf[2] = {reg, value};
+  return i2c_master_transmit(s_bno055, buf, sizeof(buf), I2C_TIMEOUT_MS);
+}
+
+// The acceleration, X, Y and Z, in 0.01 m/s^2.
+static esp_err_t bno055_read(int acc[3]) {
+  const uint8_t reg = BNO055_REG_ACC_DATA;
+  uint8_t raw[6];
+  esp_err_t err = i2c_master_transmit_receive(s_bno055, &reg, 1, raw,
+                                              sizeof(raw), I2C_TIMEOUT_MS);
+  if (err == ESP_OK) {
+    for (int i = 0; i < 3; i++) {
+      acc[i] = (int16_t)(raw[2 * i] | (raw[2 * i + 1] << 8));
+    }
+  }
+  return err;
+}
+
+static esp_err_t bno055_start(void) {
+  i2c_device_config_t dev_cfg = {
+      .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+      .device_address = MCH2022_BNO055_ADDR,
+      .scl_speed_hz = MCH2022_I2C_HZ,
+  };
+  esp_err_t err = i2c_master_bus_add_device(s_i2c_bus, &dev_cfg, &s_bno055);
+  if (err != ESP_OK) {
+    return err;
+  }
+  const uint8_t reg = BNO055_REG_CHIP_ID;
+  uint8_t id = 0;
+  err = i2c_master_transmit_receive(s_bno055, &reg, 1, &id, 1, I2C_TIMEOUT_MS);
+  if (err != ESP_OK) {
+    return err;
+  }
+  if (id != BNO055_CHIP_ID) {
+    return ESP_ERR_NOT_FOUND;
+  }
+  // The power mode can only change in config mode; switching to that takes
+  // 19 ms, and to an operating mode 7 ms.
+  static const struct {
+    uint8_t reg, value, wait_ms;
+  } k_steps[] = {
+      {BNO055_REG_PAGE_ID, 0, 0},
+      {BNO055_REG_OPR_MODE, BNO055_OPR_CONFIG, 25},
+      {BNO055_REG_PWR_MODE, BNO055_PWR_NORMAL, 10},
+      {BNO055_REG_OPR_MODE, BNO055_OPR_ACCONLY, 0},
+  };
+  for (size_t i = 0; i < sizeof(k_steps) / sizeof(k_steps[0]); i++) {
+    err = bno055_write(k_steps[i].reg, k_steps[i].value);
+    if (err != ESP_OK) {
+      return err;
+    }
+    if (k_steps[i].wait_ms > 0) {
+      vTaskDelay(pdMS_TO_TICKS(k_steps[i].wait_ms));
+    }
+  }
+  return ESP_OK;
+}
+
+static void orientation_task(void *arg) {
+  mch2022_orientation_t *o = arg;
+  while (true) {
+    vTaskDelay(pdMS_TO_TICKS(ORIENTATION_POLL_MS));
+    int acc[3];
+    if (bno055_read(acc) == ESP_OK &&
+        mch2022_orientation_update(o, BNO055_UP_SIGN * acc[BNO055_UP_AXIS])) {
+      ESP_LOGI(TAG, "Badge turned %s (%d, %d, %d)",
+               o->upside_down ? "upside down" : "upright", acc[0], acc[1],
+               acc[2]);
+      atomic_store(&s_upside_down, o->upside_down);
+      display_hint(DISPLAY_HINT_ACTIVITY);
+    }
+  }
+}
+
+// Reads the way up once now, so the first frame is drawn the right way, then
+// follows it in a task.
+static void start_orientation(void) {
+  static mch2022_orientation_t s_orientation;
+  int acc[3] = {0};
+  esp_err_t err = bno055_start();
+  // Out of suspend the accelerometer takes a while for its first sample;
+  // until then it reads all zeros.
+  for (int tries = 0; err == ESP_OK && tries < 30; tries++) {
+    vTaskDelay(pdMS_TO_TICKS(10));
+    err = bno055_read(acc);
+    if (acc[0] != 0 || acc[1] != 0 || acc[2] != 0) {
+      break;
+    }
+  }
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "BNO055 not available (%s): the screen stays upright",
+             esp_err_to_name(err));
+    return;
+  }
+  mch2022_orientation_init(&s_orientation,
+                           BNO055_UP_SIGN * acc[BNO055_UP_AXIS]);
+  atomic_store(&s_upside_down, s_orientation.upside_down);
+  ESP_LOGI(TAG, "BNO055 ready, %s (%d, %d, %d)",
+           s_orientation.upside_down ? "upside down" : "upright", acc[0],
+           acc[1], acc[2]);
+  if (xTaskCreate(orientation_task, "mch2022_orient", 2560, &s_orientation, 3,
+                  NULL) != pdPASS) {
+    ESP_LOGE(TAG, "No memory for the orientation task");
+  }
+}
+
+bool board_display_upside_down(void) {
+  return atomic_load(&s_upside_down);
 }
 
 // ============================================================================
@@ -284,7 +425,9 @@ static void input_task(void *arg) {
   uint8_t start[2];
   if (rp2040_read(RP2040_REG_INPUT1, start, sizeof(start)) == ESP_OK) {
     buttons.in1 = start[0];
-    buttons.in2 = start[1];
+    buttons.in2 = atomic_load(&s_upside_down)
+                      ? mch2022_buttons_turn_over(start[1])
+                      : start[1];
   }
   while (true) {
     TickType_t wait = mch2022_buttons_repeating(&buttons)
@@ -300,7 +443,11 @@ static void input_task(void *arg) {
     mch2022_action_t actions[MCH2022_BUTTONS_MAX_ACTIONS];
     uint16_t repeats[MCH2022_BUTTONS_MAX_ACTIONS];
     uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
-    int n = mch2022_buttons_update(&buttons, regs[0], regs[1], now_ms, actions,
+    // The joystick turns with the screen.
+    const uint8_t in2 = atomic_load(&s_upside_down)
+                            ? mch2022_buttons_turn_over(regs[1])
+                            : regs[1];
+    int n = mch2022_buttons_update(&buttons, regs[0], in2, now_ms, actions,
                                    repeats);
     for (int i = 0; i < n; i++) {
       const queued_action_t item = {actions[i], repeats[i]};
@@ -520,6 +667,7 @@ esp_err_t iot_board_init(void) {
     ESP_LOGE(TAG, "RP2040 not reachable (%s): no buttons or battery",
              esp_err_to_name(err));
   } else {
+    start_orientation();
     err = start_input();
     if (err != ESP_OK) {
       ESP_LOGE(TAG, "Button input not started: %s", esp_err_to_name(err));

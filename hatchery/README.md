@@ -11,6 +11,7 @@ Music Assistant. The screen shows what is playing, with cover art.
 
 Buttons: joystick up/down for volume, left/right to skip, A or joystick press
 to play/pause, B to mute, Menu for the settings, Home back to the launcher.
+Hold the badge upside down and the screen and joystick turn with it.
 
 The app uses the Wi-Fi network the launcher is set up for. WPA2-Enterprise
 networks (such as the event network) are not supported: without a usable

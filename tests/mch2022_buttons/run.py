@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the MCH2022 badge button logic through scripted presses.
+"""Run the MCH2022 badge button and orientation logic through scripted input.
 
 Requires Python 3 and a C compiler; no ESP-IDF installation or hardware needed.
 Run from any directory with: python3 tests/mch2022_buttons/run.py
@@ -24,6 +24,7 @@ with tempfile.TemporaryDirectory(prefix="mch2022-buttons-tests-") as temporary:
             "-I", str(ROOT / "components/boards/mch2022"),
             str(HERE / "test.c"),
             str(ROOT / "components/boards/mch2022/mch2022_buttons.c"),
+            str(ROOT / "components/boards/mch2022/mch2022_orientation.c"),
             "-o", str(binary),
         ],
         check=True,
