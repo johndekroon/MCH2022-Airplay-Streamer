@@ -734,11 +734,9 @@ static bool env_restart_pending(void) {
   return pending;
 }
 
-// A plain restart: the launcher's bootloader starts this app again (only
-// mch2022_exit_to_launcher() clears the app it boots).
 static void env_restart(void) {
   ESP_LOGI(TAG, "Restart from the menu");
-  esp_restart();
+  board_restart();
 }
 
 static void format_bytes(char *buf, size_t len, size_t bytes) {

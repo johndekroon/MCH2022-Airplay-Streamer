@@ -126,12 +126,29 @@ static void change_volume(bool up) {
   }
 }
 
+// The launcher's bootloader boots the AppFS app STORE0 names, 0xA5000000 |
+// its handle, and marks it 0xA6000000 | handle while it runs. A reset that
+// finds the running mark boots the launcher instead, which takes it for a
+// crash (badgeteam/mch2022-firmware-esp32, main/appfs_wrapper.c).
+#define STORE0_BOOT    0xA5000000u
+#define STORE0_RUNNING 0xA6000000u
+#define STORE0_MARK    0xFF000000u
+
 void mch2022_exit_to_launcher(void) {
   ESP_LOGI(TAG, "Back to the launcher");
-  // The launcher's bootloader boots the AppFS app named in STORE0; zero
-  // means the launcher itself.
+  // Zero names the launcher itself.
   // NOLINTNEXTLINE(clang-analyzer-core.FixedAddressDereference): a register
   REG_WRITE(RTC_CNTL_STORE0_REG, 0);
+  esp_restart();
+}
+
+void board_restart(void) {
+  // NOLINTBEGIN(clang-analyzer-core.FixedAddressDereference): a register
+  const uint32_t r = REG_READ(RTC_CNTL_STORE0_REG);
+  if ((r & STORE0_MARK) == STORE0_RUNNING) {
+    REG_WRITE(RTC_CNTL_STORE0_REG, STORE0_BOOT | (r & 0xFFu));
+  }
+  // NOLINTEND(clang-analyzer-core.FixedAddressDereference)
   esp_restart();
 }
 
@@ -332,7 +349,7 @@ bool board_test_action(const char *name) {
     return false;
   }
   for (mch2022_action_t a = MCH2022_ACTION_VOLUME_DOWN;
-       a <= MCH2022_ACTION_EXIT; a++) {
+       a <= MCH2022_ACTION_NEXT_HELD; a++) {
     if (strcmp(name, mch2022_action_name(a)) == 0) {
       ESP_LOGI(TAG, "Test hook: %s", name);
       const queued_action_t item = {a, 0};

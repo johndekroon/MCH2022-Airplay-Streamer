@@ -75,6 +75,12 @@ bool board_battery_read(int *percent, bool *charging);
 int board_battery_millivolts(void);
 
 /**
+ * Restart this app. A plain esp_restart() would land in the launcher, which
+ * boots apps one start at a time.
+ */
+void board_restart(void);
+
+/**
  * Carry out a named input action as if a button had been pressed, for
  * testing on the device. Only reachable with CONFIG_BOARD_TEST_HOOKS.
  * @return true if the board knows the action and queued it.

@@ -428,7 +428,7 @@ static esp_err_t wifi_config_handler(httpd_req_t *req) {
     // connection, so the page reported "Load failed" for a save that worked.
     ESP_LOGI(TAG, "WiFi credentials saved. We are restarting...");
     vTaskDelay(pdMS_TO_TICKS(1000));
-    esp_restart();
+    board_restart();
   }
   return ESP_OK;
 }
@@ -940,7 +940,7 @@ static esp_err_t system_restart_handler(httpd_req_t *req) {
 
   ESP_LOGI(TAG, "Restart requested via web interface");
   vTaskDelay(pdMS_TO_TICKS(500));
-  esp_restart();
+  board_restart();
 
   return ESP_OK;
 }
