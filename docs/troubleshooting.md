@@ -1,22 +1,22 @@
 # Troubleshooting
 
-Organised by symptom. Most reports fall into the first three sections.
+Organised by symptom.
 
 ## Start here
 
 ```mermaid
 flowchart TD
-    Q1{"Does the setup WiFi<br/>network appear?"}
-    Q2{"Does the captive<br/>portal load?"}
-    Q3{"Does the device show up<br/>in the AirPlay menu?"}
+    Q1{"Does the app start<br/>from the launcher?"}
+    Q2{"Is the badge on<br/>a network?"}
+    Q3{"Does it show up<br/>in the AirPlay menu?"}
     Q4{"Do you hear audio?"}
 
     OK(["Working"])
 
-    A1["Flashing or boot problem"]
-    A2["SPIFFS was not flashed"]
+    A1["Install or start-up problem"]
+    A2["Wi-Fi setup"]
     A3["Network or mDNS problem"]
-    A4["Wiring, power or volume"]
+    A4["Volume or output"]
 
     Q1 -->|no| A1
     Q1 -->|yes| Q2
@@ -33,80 +33,71 @@ flowchart TD
     class OK good
 ```
 
-Work down that chain — each stage depends on the one before it, so fixing the earliest
-failure often resolves everything after it:
+Work down that chain. Each stage depends on the one before it, so fixing the earliest
+failure often resolves everything after it.
 
 | Where it breaks | Section |
 | --- | --- |
-| Flashing or boot problem | [No setup network appears](#no-esp32-airplay-setup-network-appears) |
-| SPIFFS was not flashed | [The captive portal says "file not found"](#the-captive-portal-says-file-not-found) |
-| Network or mDNS problem | [The device does not appear in AirPlay menus](#the-device-does-not-appear-in-airplay-menus) |
-| Wiring, power or volume | [Nothing at all, but the device shows up](#nothing-at-all-but-the-device-shows-up-in-airplay) |
+| Install or start-up problem | [The app does not start](#the-app-does-not-start) |
+| Wi-Fi setup | [The badge does not join my Wi-Fi](#the-badge-does-not-join-my-wi-fi) |
+| Network or mDNS problem | [The badge does not appear in AirPlay menus](#the-badge-does-not-appear-in-airplay-menus) |
+| Volume or output | [Nothing at all, but the badge shows up](#nothing-at-all-but-the-badge-shows-up-in-airplay) |
 
-## Setup and first boot
+## Install and start-up
 
-### The captive portal says "file not found"
+### The app does not start
 
-The SPIFFS partition holding the web pages was not flashed. PlatformIO's `-t upload`
-writes firmware only.
+1. **Check the install.** `app_push.py` from
+   [mch2022-tools](https://github.com/badgeteam/mch2022-tools) must find the badge over
+   USB (VID/PID `16d0:0f9a`); on Linux that needs a udev rule giving access to it. See
+   [Installing](mch2022.md#installing).
+2. **Watch the log.** The app logs on the ESP32's UART, which the RP2040 bridges to the
+   first USB serial port (`/dev/ttyACM0` on Linux), at 115200 baud. A crash at start shows
+   there.
+3. **Check what you pushed.** It must be the `firmware.bin` of a badge build
+   (`.pio/build/mch2022-bt/firmware.bin`), not the bootloader or the partition table.
 
-```bash
-pio run -e <env> -t uploadfs
-```
+### The launcher is gone
 
-With ESP-IDF, `idf.py flash` writes firmware and SPIFFS together, so this does not happen.
-See [SPIFFS filesystem](reference/spiffs.md#flashing-the-image).
+Something flashed this build with `pio run -t upload` or `esptool.py`, which writes over
+the launcher. Restore the launcher from the badge team's firmware, then install this app
+with `app_push.py`.
 
-### No `ESP32-AirPlay-Setup` network appears
+## Wi-Fi
 
-Work through these in order:
+### The badge does not join my Wi-Fi
 
-1. **Wait 30 seconds** after power-up. The AP comes up after NVS and WiFi initialisation.
-2. **Check the serial monitor** at 115200 baud (`pio run -e <env> -t monitor`). A boot
-   loop or a crash before the WiFi task starts will be visible there.
-3. **Confirm the flash actually succeeded.** A merged `.bin` must be written at offset
-   `0x0`. Writing it at `0x10000` produces a board that appears to flash fine and then
-   does nothing.
-4. **Check you flashed the right binary** for your chip. An ESP32 image on an ESP32-S3
-   will not boot. See [build environments](reference/build-environments.md).
-5. **Look for saved credentials.** If the device already has WiFi credentials it joins
-   that network instead of starting the AP. Erase flash to reset:
-   `esptool.py erase_flash`.
-
-### The device never joins my WiFi
-
-Only 2.4 GHz networks are supported, except on the ESP32-C5 which is dual-band. WPA3-only
-networks will not work — set your router to WPA2 or WPA2/WPA3 mixed mode. After several
-failed attempts the device returns to setup mode on its own.
+- **2.4 GHz only.** The ESP32 cannot see 5 GHz networks.
+- **No WPA2-Enterprise.** The app takes over the launcher's network at the first start,
+  but not a WPA2-Enterprise one such as the event network. It opens its access point,
+  `MCH2022-AirPlay`, instead; join it and set up a network at `http://192.168.4.1`.
+- **Wi-Fi switched off.** With **Settings › Streaming › Wi-Fi** off the badge is a
+  Bluetooth speaker only, and AirPlay and Sendspin do not start.
+- After five failed attempts the badge opens its access point again, and keeps retrying
+  the network in the background.
 
 ## No sound
 
-### Nothing at all, but the device shows up in AirPlay
+### Nothing at all, but the badge shows up in AirPlay
 
-Almost always wiring or power on an external DAC build.
-
-1. **Bridge the VIN/VOUT pads on the ESP32-S3.** They ship open on most boards, so the DAC
-   gets no 5 V. This is the most common cause.
-2. **Check the PCM5102A solder bridges** against
-   [the reference photo](getting-started/shopping-list.md#check-the-dac-board).
-3. **Verify the I2S pins** match [the defaults](boards/esp32s3-pcm5102a.md#default-i2s-pins)
-   — BCK on GPIO11, DIN on GPIO12, LCK on GPIO13.
-4. **Check the volume.** Both the sender's volume and the device's own setting in the web
-   interface apply.
+1. **Check the volume and mute.** The footer shows *Muted* or the level; B toggles mute.
+   Both the sender's volume and the badge's own apply.
+2. **Check the output channel.** With **Settings › Audio › Output channel** on left or
+   right only, the badge plays one channel of the music.
+3. **Check the equaliser.** A Pro chain with a low or high pass in the wrong place can
+   take most of the sound away. **Settings › Audio › Equaliser** shows the curve.
+4. **Is Bluetooth connected?** While a phone is connected over Bluetooth, AirPlay is
+   stopped.
 
 ### Sound from an iPhone but not from a Windows sender
 
 Windows AirPlay senders such as TuneBlade generally speak AirPlay 1 with a realtime ALAC
 stream over UDP, which takes a different path through the firmware than AirPlay 2 from
-iOS. If it connects but stays silent, try raising the realtime timing threshold — see
+iOS. If it connects but stays silent, try raising the realtime timing threshold; see
 [below](#dropouts-crackling-or-stuttering).
 
-Note that Apple Music on Windows is not supported as a sender.
-
-### Silence after pause and resume
-
-Fixed in recent firmware. If you are on an older build, update — see
-[OTA updates](reference/ota.md).
+Apple Music for Windows only works with the badge in AirPlay 1 mode; see
+[Forcing AirPlay v1](airplay-tuning.md#forcing-airplay-v1).
 
 ## Playback quality
 
@@ -121,15 +112,17 @@ CONFIG_AIRPLAY_RT_TIMING_THRESHOLD_MS=100
 
 The default is 50 ms. Raising it trades slightly looser sync for resilience when the
 pipeline stalls. Full explanation in
-[AirPlay tuning](features/airplay-tuning.md#early-and-late-timing-thresholds).
+[AirPlay tuning](airplay-tuning.md#early-and-late-timing-thresholds).
 
 Other things that help:
 
-- **Disable cover art** if you enabled it. Artwork transfer can stall the audio pipeline.
-  It is off by default for this reason.
-- **Improve WiFi signal.** The receiver needs a consistent connection; a marginal signal
-  produces exactly this symptom.
-- **Use Ethernet** if your board supports it — see [Ethernet](features/ethernet.md).
+- **Improve the Wi-Fi signal.** The receiver needs a consistent connection; a marginal
+  signal produces exactly this symptom. The About page (Select on the first settings page)
+  shows the signal strength.
+- **Turn off cover art** if drop-outs come when a track changes; see
+  [Cover art](airplay-tuning.md#cover-art).
+- **Clipping on loud tracks** with an EQ boost: turn the volume down. See
+  [Software EQ](software-eq.md#the-web-page).
 
 ### Out of sync with a HomePod in multi-room
 
@@ -137,45 +130,30 @@ Multi-room sync relies on PTP timing and is sensitive to network jitter. Sync qu
 varies by sender: different iPhone models have shown different behaviour against the same
 receiver. There is no configuration that fully resolves this today.
 
-### Audio drops out when a display is connected
-
-On dual-core builds all display work must stay on core 0 so core 1 is free for audio. If
-you are building a custom display integration, see the LVGL task affinity notes in the
-[display component README](https://github.com/rbouteiller/airplay-esp32/blob/main/components/display/README.md).
-
 ## Discovery
 
-### The device does not appear in AirPlay menus
+### The badge does not appear in AirPlay menus
 
 1. **Same network.** The sender and receiver must be on the same subnet. Guest networks
    and client isolation break mDNS.
-2. **Flush the macOS mDNS cache** if the device previously crashed — macOS caches AirPlay
+2. **Is Bluetooth connected?** A Bluetooth connection stops the AirPlay services until it
+   ends.
+3. **Flush the macOS mDNS cache** if the badge previously crashed. macOS caches AirPlay
    device state and becomes conservative about a device it has seen disappear repeatedly:
    ```bash
    sudo dscacheutil -flushcache
    ```
-3. **Check mDNS is not blocked.** Some routers filter multicast between wireless clients.
+4. **Check mDNS is not blocked.** Some routers filter multicast between wireless clients.
 
-### The device name shows garbled characters
+### A phone cannot find the badge over Bluetooth
 
-Non-ASCII device names, Cyrillic for example, were mangled in mDNS advertisements in older
-firmware. Update to a recent build.
+- Bluetooth must be on and **Visible for pairing** on, under
+  **Settings › Streaming › Bluetooth**.
+- The badge hides from Bluetooth while AirPlay or Sendspin is playing, and the radio
+  comes back 15 s after that session ends.
+- Use the `mch2022-bt` build; `mch2022` has no Bluetooth.
 
 ## Building
-
-### Compilation fails immediately
-
-**Missing submodules** is the usual cause. `u8g2` and `u8g2-hal-esp-idf` are git
-submodules:
-
-```bash
-git submodule update --init --recursive
-```
-
-Clone with `--recursive` to avoid this in the first place.
-
-**Wrong ESP-IDF version.** The project requires **v6.1 or newer**. If using PlatformIO,
-refresh the platform and matching toolchain pinned in `platformio.ini`.
 
 ### Changes to sdkconfig defaults have no effect
 
@@ -183,21 +161,17 @@ A generated `sdkconfig.<env>` is cached in the project root and takes priority. 
 and rebuild:
 
 ```bash
-rm sdkconfig.<env>
-pio run -e <env> -t build
+rm sdkconfig.mch2022-bt
+pio run -e mch2022-bt
 ```
 
-### PlatformIO cannot find a platform for my chip
+### Wrong ESP-IDF version
 
-The selected PlatformIO platform and matching toolchain are pinned in `platformio.ini`
-and installed automatically on the first build. See [Seeed XIAO ESP32-C5](boards/xiao-esp32c5.md).
+The project requires ESP-IDF **v6.1 or newer**. PlatformIO installs the platform and
+toolchain pinned in `platformio.ini` on the first build.
 
 ## Still stuck?
 
-Search the [issue tracker](https://github.com/rbouteiller/airplay-esp32/issues?q=is%3Aissue)
-including closed issues, then open a new one or start a
-[discussion](https://github.com/rbouteiller/airplay-esp32/discussions).
-
-Include your board, the build environment or prebuilt binary you used, the firmware
-version, and serial output at 115200 baud. Serial output makes the difference between a
-guess and a diagnosis.
+Collect the serial log at 115200 baud from the first USB serial port, the build
+environment you used and the firmware version (on the About page and the web UI's
+Speaker page). Serial output makes the difference between a guess and a diagnosis.

@@ -21,14 +21,14 @@ Do not paste in code from projects whose license is incompatible with the GPL, a
 where the code came from when you bring in code that is compatible, so it can be recorded
 in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
-## Branches
+## Testing
 
-**Open pull requests against `staging`, not `main`.**
+Run the host tests before opening a pull request, and try a change that touches audio,
+Bluetooth or the screen on a badge:
 
-`staging` is the integration branch. Every push to it replaces the rolling `beta`
-pre-release, so merged work is immediately installable from the browser installer and can
-be tried on hardware before it reaches anyone running a release. `main` carries stable
-releases and moves only when a version is tagged.
+```sh
+for t in tests/*/run.py; do python3 "$t"; done
+```
 
 ## Formatting
 
@@ -44,4 +44,14 @@ To check formatting without changing files:
 
 ```sh
 scripts/format.sh --check
+```
+
+## Linting
+
+`clang-tidy` runs with the checks in `.clang-tidy`. Run it from an ESP-IDF environment; it
+installs `esp-clang` on first use (a stock `clang-tidy` cannot parse the Xtensa build):
+
+```sh
+scripts/lint.sh               # every source
+scripts/lint.sh main/foo.c    # only these files
 ```

@@ -1,97 +1,91 @@
-<div align="center">
+# MCH2022 AirPlay Streamer
 
-<img src="docs/assets/logo_airplay_esp32.png" alt="AirPlay ESP32" width="400">
+An AirPlay receiver app for the [MCH2022 badge](https://badge.team/docs/badges/mch2022/).
+Play to the badge from an iPhone, iPad or Mac, from any phone over Bluetooth, or from a
+[Sendspin](https://github.com/Sendspin) server such as Music Assistant. The badge
+shows what is playing, with cover art, and has its own settings menu.
 
-# ESP32 AirPlay 2 Receiver
-
-**Stream music from your Apple devices — or from any phone over Bluetooth — to any speaker for about $10**
-
-[![GitHub stars](https://img.shields.io/github/stars/rbouteiller/airplay-esp32?style=flat-square)](https://github.com/rbouteiller/airplay-esp32/stargazers)
-[![GitHub forks](https://img.shields.io/github/forks/rbouteiller/airplay-esp32?style=flat-square)](https://github.com/rbouteiller/airplay-esp32/network)
-[![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue?style=flat-square)](LICENSE)
-[![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v6.1+-red?style=flat-square)](https://docs.espressif.com/projects/esp-idf/)
-[![Platform](https://img.shields.io/badge/platform-ESP32%20%7C%20S2%20%7C%20S3%20%7C%20C5-green?style=flat-square)](https://www.espressif.com/en/products/socs)
-
-### [Documentation](https://rbouteiller.github.io/airplay-esp32/) · [Install from your browser](https://rbouteiller.github.io/airplay-esp32/getting-started/flashing/) · [Troubleshooting](https://rbouteiller.github.io/airplay-esp32/troubleshooting/)
-
-</div>
-
----
-
-## What is this?
-
-This turns a cheap ESP32 board into a wireless AirPlay 2 speaker. Plug it into any
-amplifier or powered speakers and it shows up on your iPhone, iPad or Mac just like a
-HomePod or an AirPlay TV.
-
-Works with **ESP32**, **ESP32-S2**, **ESP32-S3** and **ESP32-C5** chips, including the
-[SqueezeAMP](https://github.com/philippe44/SqueezeAMP) (ESP32 + TAS5756) and
-[Esparagus Audio Brick](https://sonocotta.com/espragus-audio-brick/) (ESP32 + TAS5825M)
-boards, which have amplifiers built in, and the [flow3r](https://flow3r.garden) badge
-(ESP32-S3 + MAX98091, round display, battery), where it installs next to the badge's own
-firmware.
-
-ESP32-based boards also support **Bluetooth A2DP**, so anything that can pair with a
-Bluetooth speaker can play to them when AirPlay is idle. The Esparagus Audio Brick
-additionally supports **wired Ethernet** through an optional W5500 module.
-
-**No cloud. No app. Just tap and play.**
-
-## Quick start
-
-The fastest route is the browser installer — no toolchain, no command line:
-
-**[→ Install from your browser](https://rbouteiller.github.io/airplay-esp32/getting-started/flashing/)**
-
-Building from parts instead? You need an ESP32-S3 dev board, a PCM5102A DAC and a female
-pin header, roughly $10 total, and no soldering. See the
-[getting started guide](https://rbouteiller.github.io/airplay-esp32/getting-started/).
-
-Building from source:
-
-```bash
-git clone --recursive https://github.com/rbouteiller/airplay-esp32
-cd airplay-esp32
-pio run -e esp32s3 -t upload
-pio run -e esp32s3 -t uploadfs   # required — writes the web UI to SPIFFS
-```
+It is based on [airplay-esp32](https://github.com/rbouteiller/airplay-esp32) by Rémi
+Bouteiller, cut down to this one device.
 
 ## Features
 
-- **AirPlay 2** — appears natively in Control Center and every AirPlay-capable app
-- **ALAC and AAC decoding** — live streaming (Siri, calls) and music playback
-- **Multi-room** — PTP-based timing for synchronised playback
-- **Bluetooth A2DP** — receive audio from phones and tablets (ESP32 boards only)
-- **Auracast** — Bluetooth LE Audio broadcasts (ESP32-S3; for now only enabled in the flow3r badge build)
-- **W5500 Ethernet** — wired networking with automatic WiFi failover
-- **Web configuration** and **OTA updates** — USB is only needed for the first flash
-- **48 kHz output** — optional 44.1 → 48 kHz conversion via a sinc resampler
-- **Displays** — optional OLED or 320×170 colour TFT with track metadata
-- **Hardware buttons** — optional play/pause, volume and track skip
+- **AirPlay 2 and AirPlay 1**, with ALAC and AAC, metadata, cover art and the sender's
+  volume
+- **Bluetooth A2DP** with SBC and AAC, AVRCP controls and cover art; pairing is confirmed
+  on the badge
+- **Sendspin** (experimental), off until switched on in the settings
+- **Equaliser** in software, from the menu or the web page at `/bq`
+- **Settings menu** on the badge: Wi-Fi and Bluetooth on or off, paired devices, speaker
+  name, equaliser and more
+- **Web UI** for the same settings, the network and the logs
 
-Audio only, one speaker per board, and a decent WiFi signal is required.
+The badge's MS4344 DAC drives the headphone jack and the speaker. The volume is applied in
+software.
+
+## Install
+
+The app is a file in the badge launcher's AppFS, next to the other apps. Once it is in the
+[Hatchery](https://mch2022.badge.team), install it from the launcher's **Hatchery** menu.
+
+To install a build of your own, push it over USB with
+[mch2022-tools](https://github.com/badgeteam/mch2022-tools). Never flash it: that would
+overwrite the launcher.
+
+```bash
+pio run -e mch2022-bt
+python3 mch2022-tools/app_push.py .pio/build/mch2022-bt/firmware.bin airplay "AirPlay receiver" 1 --run
+```
+
+On first start it takes over the Wi-Fi network the launcher uses. Without one it opens an
+access point, `MCH2022-AirPlay`, with the setup page at http://192.168.4.1.
+
+See [docs/mch2022.md](docs/mch2022.md) for the buttons, the menu and the details.
+
+## Building
+
+ESP-IDF 6.1 or newer. PlatformIO installs the pinned platform and toolchain.
+
+| Environment | What it is |
+| --- | --- |
+| `mch2022-bt` | The app: AirPlay, Bluetooth and Sendspin (default) |
+| `mch2022` | The same without Bluetooth |
+| `mch2022-emu` | For the badge emulator: Ethernet instead of Wi-Fi, no Bluetooth |
+
+The configuration is layered from `config/sdkconfig.defaults`, `.bt`, `.mch2022` and
+`.emu`; see `platformio.ini`. After changing one of them, delete the generated
+`sdkconfig.<env>` so PlatformIO picks the change up.
+
+Host tests need Python 3 and a C compiler (and Node.js for the EQ page):
+
+```bash
+for t in tests/*/run.py; do python3 "$t"; done
+```
+
+Formatting and linting are described in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Documentation
 
 | | |
 | --- | --- |
-| [Getting started](https://rbouteiller.github.io/airplay-esp32/getting-started/) | Shopping list, assembly, flashing, first boot |
-| [Supported boards](https://rbouteiller.github.io/airplay-esp32/boards/) | SqueezeAMP, Esparagus Audio Brick, XIAO ESP32-C5, flow3r badge, custom boards |
-| [Features](https://rbouteiller.github.io/airplay-esp32/features/bluetooth/) | Bluetooth, Ethernet, displays, buttons, AirPlay tuning |
-| [Reference](https://rbouteiller.github.io/airplay-esp32/reference/build-environments/) | Build environments, SPIFFS, OTA, architecture |
-| [Troubleshooting](https://rbouteiller.github.io/airplay-esp32/troubleshooting/) | No sound, no setup WiFi, dropouts, build errors |
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) and the
-[contributing guide](https://rbouteiller.github.io/airplay-esp32/contributing/).
-Documentation lives in [`docs/`](docs/) and is built with [Zensical](https://zensical.org/)
-— every page on the site has an edit link that takes you straight to the GitHub editor.
+| [docs/mch2022.md](docs/mch2022.md) | The badge: install, buttons, settings menu, web UI, emulator |
+| [docs/bluetooth.md](docs/bluetooth.md) | Bluetooth A2DP |
+| [docs/sendspin.md](docs/sendspin.md) | Sendspin |
+| [docs/software-eq.md](docs/software-eq.md) | The equaliser |
+| [docs/airplay-tuning.md](docs/airplay-tuning.md) | AirPlay timing options |
+| [docs/architecture.md](docs/architecture.md) | How the firmware fits together |
+| [docs/troubleshooting.md](docs/troubleshooting.md) | When something does not work |
+| [docs/hatchery.md](docs/hatchery.md) | Publishing a release in the Hatchery |
 
 ## Acknowledgements
 
-- [Shairport Sync](https://github.com/mikebrady/shairport-sync) — the reference AirPlay implementation
-- [openairplay/airplay2-receiver](https://github.com/openairplay/airplay2-receiver) — Python AirPlay 2 implementation
+- [airplay-esp32](https://github.com/rbouteiller/airplay-esp32) — the receiver this app is
+  built on
+- [Shairport Sync](https://github.com/mikebrady/shairport-sync) — the reference AirPlay
+  implementation
+- [openairplay/airplay2-receiver](https://github.com/openairplay/airplay2-receiver) —
+  Python AirPlay 2 implementation
+- [Badge.team](https://badge.team) — the MCH2022 badge, its launcher and tools
 - [Espressif](https://github.com/espressif) — ESP-IDF framework and codec libraries
 
 ## License
@@ -107,13 +101,9 @@ full text.
 
 [LICENSE-EXCEPTION](LICENSE-EXCEPTION) grants the additional permission needed to link
 this firmware against Espressif's closed binary components — notably the `esp_audio_codec`
-ALAC and AAC decoders, whose license restricts use to Espressif chips. Without it, neither
-this project nor anyone downstream could ship a working binary.
+ALAC and AAC decoders, whose license restricts use to Espressif chips.
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) lists the licenses of everything else
 that ends up in the firmware.
-
-Building a product on this? You may, including commercially, provided you release your
-source under the GPL as well.
 
 ## Legal
 

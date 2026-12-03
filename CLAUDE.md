@@ -4,284 +4,89 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-ESP32 AirPlay 2 Receiver — firmware that turns ESP32/ESP32-S2/ESP32-S3/ESP32-C5/ESP32-P4 boards into AirPlay 2 speakers. Supports ALAC and AAC decoding, Bluetooth A2DP (ESP32 only), USB Audio Class in both directions, S/PDIF, W5500 Ethernet (Esparagus Audio Brick), OLED/TFT displays, hardware buttons, and OTA updates. The documentation site also lives in this repo, under `docs/`.
+AirPlay receiver app for the MCH2022 badge (ESP32-WROVER-E, 16 MB flash, 8 MB PSRAM, MS4344 I2S DAC, ILI9341 320x240 LCD, RP2040 co-processor for buttons, backlight and battery). AirPlay 1/2 (ALAC, AAC), Bluetooth A2DP sink (SBC, AAC, AVRCP cover art), Sendspin, a software EQ, its own UI and settings menu on the LCD, and a web UI. Based on rbouteiller/airplay-esp32, cut down to this one device.
 
-**Every supported board must have PSRAM.** A module without it will not run this firmware — the jitter buffer, the AAC decoder's scratch and the timeline all live in external RAM.
+**It is an AppFS app, never a flash image.** The badge launcher's bootloader starts it from AppFS. Install with mch2022-tools `app_push.py <bin> airplay "AirPlay receiver" 1 --run`; never `pio -t upload`/`idf.py flash`, which would overwrite the launcher, and never flash the bootloader or partition table the build makes. `components/boards/partitions-mch2022.csv` only tells the build how much room the app has. NVS is the launcher's too, so it is never erased; `CONFIG_SPI_FLASH_DANGEROUS_WRITE_ALLOWED` is set because ESP-IDF's write guard aborts for an app that runs from AppFS. No OTA. The app returns to the launcher with a restart (`mch2022_exit_to_launcher()`); to restart into the app itself use `board_restart()`, because the launcher treats a plain `esp_restart()` of a running app as a crash and boots itself.
 
-## Build & Flash
+## Build
 
-**PlatformIO** (recommended):
+ESP-IDF >= 6.1. PlatformIO installs the pinned platform and toolchain.
+
 ```bash
-pio run -e <env> -t build          # Build firmware
-pio run -e <env> -t upload          # Build + flash via USB
-pio run -e <env> -t monitor         # Serial monitor (115200 baud)
-pio run -e <env> -t uploadfs        # Flash SPIFFS from data/
-pio run -e <env> -t menuconfig      # Kconfig configuration
+pio run -e mch2022-bt              # the app (default env)
+pio run -e mch2022-bt -t menuconfig
 ```
 
-**ESP-IDF** (native):
-```bash
-source /path/to/esp-idf/export.sh
-idf.py set-target esp32s3           # or esp32, esp32p4
-idf.py build
-idf.py -p /dev/ttyUSB0 flash
-idf.py -p /dev/ttyUSB0 monitor
-```
+| Environment | Notes |
+|---|---|
+| `mch2022-bt` | The app: AirPlay, Bluetooth A2DP, Sendspin |
+| `mch2022` | Same without Bluetooth |
+| `mch2022-emu` | For the badge emulator (`emu/` in the workspace): QEMU's OpenCores Ethernet (`CONFIG_ETH_USE_OPENETH`) instead of Wi-Fi, no Bluetooth |
 
-## Build Environments
+Sdkconfig defaults are layered via `cmake_extra_args` (left-to-right override): `config/sdkconfig.defaults` → `.bt` → `.mch2022` → `.emu`. **After changing a defaults file, delete the generated `sdkconfig.<env>`** or PlatformIO keeps the old config. Local variants: `config/sdkconfig.user.<name>` + `user_platformio.ini` (both gitignored), e.g. a build with `CONFIG_BOARD_TEST_HOOKS=y`, which adds `POST /api/test/action` (body: the action name, e.g. `next`) to press buttons over HTTP.
 
-| Environment | Board | Notes |
-|---|---|---|
-| `esp32s3` | ESP32-S3 + external DAC (e.g. PCM5102A) | Default, 16MB flash |
-| `esp32s3-uac` | Same, as a USB speaker | Extends esp32s3 + `defaults.uac` |
-| `esp32s3-jtag` | ESP32-S3 with JTAG | Extends esp32s3 |
-| `esp32c5-xiao` | Seeed XIAO ESP32-C5 | The ESP-IDF native flow works too |
-| `esp32wrover-dev` | Freenove ESP32-WROVER devkit | 4MB, Bluetooth |
-| `waveshare-esp32s3` | Waveshare ESP32-S3 audio board | 16MB |
-| `squeezeamp` | ESP32 + TAS5756 DAC/amp | 8MB flash |
-| `squeezeamp-bt` | Same + Bluetooth A2DP | |
-| `squeezeamp-4m` | SqueezeAMP with 4MB flash | |
-| `smartamp` | ESP32 + Bluetooth | 4MB |
-| `hifi-esp32` | ESP32 + PCM5100 DAC | Plain I2S DAC, no I2C/mute pin; Ethernet + OLED |
-| `hifi-esp32-bt` | Same + Bluetooth | |
-| `hifi-esp32-plus` | ESP32 + PCM5122 DAC | Rev J1+ only: I2C-controlled DAC (0x4D) run from BCK, XSMT on GPIO 13; Ethernet + OLED |
-| `hifi-esp32-plus-bt` | Same + Bluetooth | |
-| `hifi-esparagus` | ESP32 + PCM5100 DAC | Plain I2S DAC, no I2C/mute pin, no Ethernet/display |
-| `hifi-esparagus-bt` | Same + Bluetooth | |
-| `hifi-esp32-s3` | ESP32-S3 + PCM5100 DAC | Ethernet + OLED |
-| `hifi-esp32-s3-plus` | ESP32-S3 + PCM5122 DAC | Rev H1+ only: HiFi-ESP32-S3 pins plus the DAC's I2C bus (42/41, 0x4D) and XSMT on GPIO 4 |
-| `hifi-esparagus-s3` | ESP32-S3 + PCM5100 DAC | OLED only, no Ethernet |
-| `loud-esp32` | ESP32 + MAX98357A I2S amp | No I2C; enable pin gated by playback play/pause, not just boot-released |
-| `loud-esp32-bt` | Same + Bluetooth | |
-| `loud-esp32-s3` | ESP32-S3 + dual MAX98357A | |
-| `loud-esparagus` | ESP32 + dual MAX98357A | No Ethernet/display |
-| `loud-esparagus-bt` | Same + Bluetooth | |
-| `esparagus-echo` | ESP32-S3 + dual MAX98357A | Ethernet, no display |
-| `amped-esp32` | ESP32 + PCM5100 DAC + TPA3110/TPA3128 amp | No I2C; UNMUTE pin gated by playback play/pause |
-| `amped-esp32-bt` | Same + Bluetooth | |
-| `amped-esp32-s3` | ESP32-S3 + PCM5100 + TPA3110/TPA3128 | |
-| `amped-esp32-plus` | ESP32 + PCM5122 (I2C) + TPA3118 | Rev J1+ I2C pinout; shares the `hifi-esp32-plus` board dir |
-| `amped-esp32-plus-bt` | Same + Bluetooth | |
-| `amped-esp32-s3-plus` | ESP32-S3 + PCM5122 (I2C) + TPA3118 | Different pinout from the ESP32 revision |
-| `amped-esparagus-plus-s3` | ESP32-S3 + PCM5122 (I2C) + TPA3118 | Rev H1+ pinout; rotary encoder + ST7789 TFT; no released binary |
-| `amped-esparagus` | ESP32 + PCM5100 + TPA3110/TPA3128 | Rev M only; rotary encoder (volume + play/pause); no display — hardware TFT (ILI9342) isn't a supported driver |
-| `amped-esparagus-bt` | Same + Bluetooth | |
-| `esparagus-audio-brick` | ESP32 + TAS5825M/TAS5805M DAC/amp | Ethernet is on in every brick build |
-| `esparagus-audio-brick-bt` | Same + Bluetooth | |
-| `esparagus-audio-brick-s3` | ESP32-S3 + TAS5825M/TAS5805M | Different pinout from the ESP32 revision |
-| `esparagus-audio-brick-dual-dac` | ESP32-S3 + 2x TAS58xx ("Audio Brick Dual", rev D hardware) | Stereo @0x4C + PBTL mono sub @0x4D |
-| `esparagus-audio-brick-dual-uac` | Same + USB speaker | |
-| `louder-esp32-plus` | ESP32 + TAS5825M DAC/amp | |
-| `louder-esp32-plus-bt` | Same + Bluetooth | |
-| `louder-esp32-s3-plus` | ESP32-S3 + TAS5825M | |
-| `louder-esp32-s3-pro` | ESP32-S3 + TAS5825M | Louder-ESP32-S3-Plus pins + RGB LED + a 320x240 ST7789 TFT (BL on GPIO 42) instead of the OLED; the fan (GPIO 1/2) is not driven |
-| `esparagus-louder` | ESP32 + TAS5825M/TAS5805M | |
-| `esparagus-louder-bt` | Louder + Bluetooth | |
-| `esparagus-louder-s3` | ESP32-S3 + Louder | |
-| `louder-esp32` | ESP32 + TAS5805M DAC/amp | |
-| `louder-esp32-bt` | Same + Bluetooth | |
-| `louder-esp32-s3` | ESP32-S3 + TAS5805M | |
-| `louder-esp32-s3-mini` | Louder-ESP32-Mini: ESP32-S3 + TAS5805M | Bridged (PBTL) in copper: `CONFIG_TAS58XX_FORCE_PBTL` is not optional |
-| `louder-esp32-s3-mini-uac` | Same, as a USB speaker | Extends louder-esp32-s3-mini + `defaults.uac` |
-| `flow3r` | flow3r badge: ESP32-S3 + MAX98091 + GC9A01 round display | Installs into the app slot beside flow3r recovery; upload only via `scripts/flow3r_flash.py` (never a bootloader/partition table); no OTA, web UI embedded |
-| `mch2022-bt` | MCH2022 badge: ESP32 + MS4344 DAC, RP2040 buttons | An AppFS app under the badge launcher (`CONFIG_APP_IN_APPFS`): install with mch2022-tools `app_push.py`, never `-t upload`; no OTA, NVS shared with the launcher; ILI9341 UI in the badge's colours: RGB565 frame in PSRAM drawn by `mch2022/gfx.c` + `mch2022/ui.c` with Saira Condensed (`scripts/gen_mch2022_fonts.py`), only changed rows redrawn (`ui_damage()`); the panel's cool cast is corrected on the way out (`PANEL_GAMMA`/`PANEL_GAIN_*`), so the frame and host PNGs keep the design's colours; `CONFIG_ESP32_REV_MIN_3` drops the PSRAM cache workaround, backlight through the RP2040 (`board_display_backlight()`) |
-| `mch2022-emu` | Same, for the MCH2022 QEMU emulator | QEMU's OpenCores Ethernet (`CONFIG_ETH_USE_OPENETH`) instead of Wi-Fi, no Bluetooth |
-
-Bluetooth Classic only exists on the original ESP32, so the S3 revision of a board never has a `-bt` environment.
-
-Board configs live in `config/` (the generated `sdkconfig` stays at the project root). Sdkconfig defaults are layered via `cmake_extra_args` (left-to-right override). Custom board config: create `config/sdkconfig.user.<name>` + `user_platformio.ini` to extend any environment without modifying the main config; `dma80`, `s3-custom`, `soundlink` and `wrover` are worked examples.
+PlatformIO never runs build-time custom commands, so generated sources (`www_embedded.c` from `data/www`, the fonts as C arrays) are written at CMake configure time with `execute_process`.
 
 ## Architecture
 
 ```
 main/
-├── main.c                  # Entry point — initializes NVS, WiFi, starts AirPlay services
-├── settings.c              # NVS persistence for device name, WiFi credentials, volume
-├── audio/                  # Audio pipeline
-│   ├── audio_receiver.c    # RTSP session manager — orchestrates streams (buffered/realtime)
-│   ├── audio_stream.c      # Base stream abstraction
-│   ├── audio_stream_buffered.c   # AirPlay 2 AAC (deep jitter buffer)
-│   ├── audio_stream_realtime.c     # AirPlay 1 ALAC (low latency UDP)
-│   ├── audio_decoder.c     # ALAC and AAC decoders
-│   ├── audio_decode_worker.c # Decoder task fed from the receive path
-│   ├── audio_buffer.c      # Decoder scratch space (the sorted PCM ring is gone)
-│   ├── audio_timeline.c    # RTP-addressed PCM store — holds the decoded audio
+├── main.c                  # NVS, settings, board, display, Wi-Fi/Ethernet, starts the sources
+├── settings.c              # NVS persistence (name, Wi-Fi, volumes, radios, EQ trims, ...)
+├── audio/
+│   ├── audio_receiver.c    # RTSP session manager — buffered (AAC) and realtime (ALAC) streams
+│   ├── audio_decoder.c / audio_decode_worker.c
+│   ├── audio_timeline.c    # RTP-addressed PCM store
 │   ├── audio_engine_v2.c   # Owns the epoch, timeline, clock map and scheduler
-│   ├── audio_scheduler.c   # Anchor/preroll/play/pause/recover state machine + drift servo
-│   ├── audio_clock_map.c   # Sender time ↔ RTP mapping (PTP for AP2, NTP for AP1)
-│   ├── audio_epoch.c       # Generation counter that invalidates stale work
-│   ├── audio_timing.c      # Clock plumbing shared by the streams
-│   ├── audio_resample.c    # Sample rate conversion (44.1→48kHz)
-│   ├── audio_output.c      # I2S output
-│   ├── audio_eq.c          # Software EQ (/bq page) for DACs without a DSP
-│   ├── audio_output_spdif.c # S/PDIF output
-│   ├── audio_output_usb.c  # USB audio *source* — board enumerates as a mic
-│   ├── usb_audio_sink.c    # USB audio *sink* — board enumerates as a speaker
-│   ├── audio_crypto.c      # AirPlay encryption
-│   └── a2dp_sink.c         # Bluetooth A2DP sink
-├── rtsp/                   # RTSP protocol server
-│   ├── rtsp_server.c       # RTSP connection handler
-│   ├── rtsp_conn.c         # Connection management
-│   ├── rtsp_handlers.c     # RTSP method handlers (OPTIONS, SETUP, PLAY, etc.)
-│   ├── rtsp_crypto.c       # RTSP-level encryption
-│   ├── rtsp_fairplay.c     # Apple FairPlay integration
-│   └── rtsp_rsa.c          # RSA crypto
-├── hap/                    # HomeKit Accessory Protocol
-│   ├── hap.c               # Core HAP
-│   ├── hap_pair_setup.c    # Pairing setup (SRP handshake)
-│   ├── hap_pair_verify.c   # Pair verify (Ed25519)
-│   ├── hap_crypto.c        # HAP encryption
-│   └── srp.c               # SRP-6a key exchange
-├── plist/                  # Apple Property List parsing
-├── sendspin/               # Sendspin player role (Kconfig-gated, experimental)
-│   ├── sendspin.c          # WebSocket endpoint, protocol state machine, mDNS
-│   ├── sendspin_time.c     # Server clock estimator (offset + skew least-squares fit)
-│   └── sendspin_player.c   # Re-blocks chunks into its own audio_engine_v2 timeline
-├── usb/                    # TinyUSB composite device (UAC + HID transport controls)
-├── network/                # Network stack
-│   ├── wifi.c              # WiFi AP+STA, captive portal, auto-reconnect
-│   ├── ethernet.c          # W5500 SPI Ethernet driver
-│   ├── mdns_airplay.c      # mDNS AirPlay service advertisement
-│   ├── ptp_clock.c         # Precision Time Protocol clock
-│   ├── ntp_clock.c         # NTP time sync fallback
-│   ├── web_server.c        # HTTP config/control server
-│   ├── ota.c               # OTA firmware updates
-│   ├── dns_server.c        # Captive portal DNS
-│   └── log_stream.c        # Remote log streaming
-├── dacp_client.c           # DACP (Digital Audio Control Protocol) — button/remote commands
-├── playback_control.c      # Unified playback control abstraction
+│   ├── audio_scheduler.c   # Anchor/preroll/play/pause/recover + drift servo
+│   ├── audio_clock_map.c   # Sender time ↔ RTP (PTP for AP2, NTP for AP1)
+│   ├── audio_resample.c    # 44.1 → 48 kHz when that output rate is chosen
+│   ├── audio_output.c      # I2S output: channel mode → software EQ → volume
+│   ├── audio_eq.c          # Software EQ (/bq page, the menu's Equaliser)
+│   ├── audio_delay.c       # Per-output delay
+│   └── a2dp_sink.c         # Bluetooth A2DP sink, AVRCP, cover art, paired-device list
+├── rtsp/ hap/ plist/       # AirPlay protocol, HomeKit pairing, property lists
+├── sendspin/               # Sendspin player role (WebSocket on the web server, Noise)
+├── network/                # wifi.c, ethernet.c (emulator only), mdns, ptp/ntp, web_server.c, dns_server.c, log_stream.c
+├── dacp_client.c           # Remote control of the AirPlay sender
+├── playback_control.c      # Buttons and menu → the active source; local volume and mute
 ├── playback_events.c       # Per-source playback state, fanned out as an aggregate
-├── bt_coex.c               # Frees the Bluetooth stack's DRAM when AirPlay takes over
-├── spiram_task.h           # Task-creation wrappers (stacks must stay in internal RAM)
-├── buttons.c               # Hardware button input with debounce + auto-repeat
-└── led.c                   # LED status indicator
+└── bt_coex.c               # Suspends Bluetooth and frees its DRAM while AirPlay plays
 
 components/
-├── dac/                    # Abstract DAC API (Kconfig-selected implementation)
-│   └── dac.c               # Dispatch layer → TAS57xx or TAS58xx driver
-├── dac_tas57xx/            # TI TAS57xx (TAS5756/5754/5751) DAC driver with hybrid flow DSP
-├── dac_tas58xx/            # TI TAS58xx (TAS5825M/TAS5805M) driver with on-chip DSP + biquad chains
-├── dac_es8311/             # Everest ES8311 codec driver
-├── dac_max98091/           # Maxim MAX98091 codec (flow3r): fixed analog gain, software volume, jack switching
-├── husb238a/               # HUSB238A USB-PD trigger: asks a USB-C charger for up to 20 V
-├── display/                # Display drivers
-│   ├── display.c           # Common display API
-│   ├── display_st7789.c    # ST7789 TFT with LVGL 9 rendering (ESP32-S3)
-│   ├── display_gc9a01.c    # GC9A01 round TFT (flow3r): panel, backlight, state collection
-│   ├── display_ili9341.c   # ILI9341 (MCH2022 badge): panel, state collection, redraws changed rows, sends changed 8-row bands
-│   ├── mch2022/            # MCH2022 UI: gfx.c (RGB565 shapes + anti-aliased text), ui.c (screens), fonts/ (Saira Condensed blobs; host-rendered by tests/mch2022_ui)
-│   ├── round_ui.c          # Pure-LVGL round now-playing UI (host-rendered by tests/round_ui)
-│   └── display_stub.c      # No-op stub when display disabled
-├── boards/                 # Board support (HAL) + partition tables
-│   ├── board_common.c      # Shared board utilities
-│   ├── esp32-generic/      # ESP32 generic board init
-│   ├── esp32s2-generic/    # ESP32-S2 generic board init
-│   ├── esp32s3-generic/    # ESP32-S3 generic board init
-│   ├── esp32c5-xiao/       # Seeed XIAO ESP32-C5 board init
-│   ├── waveshare-esp32p4/  # Waveshare ESP32-P4 board init
-│   ├── waveshare-esp32s3/  # Waveshare ESP32-S3 board init
-│   ├── squeezeamp/         # SqueezeAMP (ESP32 + TAS5756)
-│   ├── hifi-esp32/         # HiFi-ESP32(-S3) / HiFi-Esparagus(-S3) (PCM5100)
-│   ├── hifi-esp32-plus/    # PCM5122 over I2C: HiFi-ESP32-Plus(-S3), Amped-ESP32-Plus(-S3)
-│   ├── loud-esp32/         # Loud-ESP32(-S3), Loud-Esparagus, Esparagus-Echo, Amped-ESP32(-S3), Amped-Esparagus (RTSP-gated amp enable pin)
-│   ├── esparagus-audio-brick/ # Esparagus Audio Brick (ESP32/S3 + TAS58xx + W5500)
-│   ├── flow3r/             # flow3r badge: port expanders, shoulder buttons, LED ring, battery, settings import
-│   └── mch2022/            # MCH2022 badge: RP2040 buttons/battery/backlight, launcher Wi-Fi import, exit to launcher
-├── spiffs_storage/         # SPIFFS filesystem mount (stores web pages + DSP configs)
-├── audio-resampler/        # sinc-based audio resampler (44.1→48kHz)
-└── board_utils/            # Board-level utilities
+├── boards/                 # board_common.h interface; mch2022/: RP2040 buttons, backlight, battery, launcher Wi-Fi import, exit to launcher
+├── display/                # display_ili9341.c (panel, state, redraws changed rows); mch2022/: gfx.c, ui.c (screens), menu.c, eq*.c, cover.c, fonts/
+├── biquad/                 # Biquad designs (PPC3 formulas) for the software EQ
+└── audio-resampler/        # Sinc resampler
 ```
 
 ## Key Conventions
 
-- **PSRAM is not optional**: `CONFIG_SPIRAM=y` is set once, in the base `config/sdkconfig.defaults`, and no board layer turns it off — the board files only pick the mode and speed (`CONFIG_SPIRAM_MODE_OCT` on the S3/P4, the 80 MHz quad default elsewhere). The `# CONFIG_SPIRAM=y` line in `config/sdkconfig.defaults.esp32s2` is a *comment* and overrides nothing, so the S2 gets PSRAM like everything else. A Kconfig `depends on SPIRAM` is therefore always satisfied and is not a real gate.
-- **CMake/Kconfig**: Board selection is via `CONFIG_` Kconfig options. DAC driver is auto-selected (`CONFIG_DAC_TAS57XX` or `CONFIG_DAC_TAS58XX`). Display, buttons, BT, Ethernet are all Kconfig-gated.
-- **A board without an I2C DAC can still register one.** `dac_ops_t` (`components/dac/include/dac.h`) doesn't require I2C — `loud-esp32/board.c` registers a driver whose `set_power_mode` just drives `CONFIG_DAC_ENABLE_GPIO` (the amp's single active-high enable/unmute pin — SD_MODE on the MAX98357A boards, UNMUTE on the PCM5100+TPA3110/TPA3128 Amped boards) from aggregate `playback_events` play/pause/disconnect, the same events Esparagus Audio Brick uses to drive TAS58xx over I2C. This is a different pin from `CONFIG_DAC_PDN_GPIO`, which boards with an I2C DAC drive high once at boot and never touch again — `DAC_ENABLE_GPIO` is toggled on every playback state change because it's the *only* control surface the amp has.
-- **Component structure**: Each component has its own `CMakeLists.txt` with `idf_component_register()`.
-- **Git submodules**: `u8g2` (OLED graphics) and `u8g2-hal-esp-idf` (ESP-IDF HAL for u8g2) are submodules — always clone with `--recursive`.
-- **SPIFFS**: `data/` directory contents are flashed to SPIFFS. `data/www/` = web UI, `data/hf/` = DSP binaries. Only the four `base-hf<n>-<rate>.bin` hybrid-flow bases are tracked; tuned PPC3 dumps are user-supplied and deliberately untracked.
-- **Web UI**: separate pages (`/` Overview, `/config` Configuration, `/network`, `/bq`, `/hf`, `/logs`) served from SPIFFS through `STATIC_FILES` in `web_server.c`. Each loads `/shell.js` as the first thing in `<body>`; it draws the navigation, the status strip (polls `/api/status` every 5 s: link, now playing, volume, pending-restart list), the restart banner and the log drawer, and gives pages `Shell.get/post` (one request at a time: the server has 3 sockets), `Shell.info()`, `Shell.tick()` and `Shell.refresh()`. `app.css` styles Overview, Configuration and Network; the shell styles itself (`sh-` classes) so `bq.html`/`hf.html` keep their own CSS. A setting that needs a restart belongs in the `restart` list of `status_handler`. Pages and firmware update separately (app OTA leaves SPIFFS alone), so feature-detect from `/api/system/info`.
-- **Audio pipeline**: receiver → decode worker → **RTP-addressed timeline** → scheduler → AudioOutput (I2S/SPDIF/USB). Both the buffered (AAC) and realtime (ALAC) paths now run through engine v2; the old sorted PCM pool is gone. The scheduler anchors on the sender's clock (PTP for AirPlay 2, NTP for AirPlay 1), prerolls, then closes a drift servo against the DMA play position.
-- **AirPlay/Bluetooth coexistence**: Mutually exclusive at runtime. BT connection suspends AirPlay; disconnect resumes it. `bt_coex.c` releases the BT stack's DRAM once AirPlay owns the output.
-- **Output source indirection**: the playback task in every backend pulls through `audio_output_read_source()` (`audio_output_common.c`), which defaults to `audio_receiver_read` until something calls `audio_output_set_source()`. That is how Sendspin renders from its own engine without touching the AirPlay path. `audio_output_stop()` has a weak no-op default there too — only the I2S backend has a real stop, because only it has a DMA channel to hand over.
-- **Sendspin**: `CONFIG_SENDSPIN_ENABLE` defaults **on** wherever there is PSRAM, but compiling it in is not the same as running it — `settings_sendspin_enabled()` gates `sendspin_init()`, defaults to off, and only takes effect on a restart, so a board pays none of the ~448 KB until someone turns it on from the web UI (`/api/sendspin/mode`). The symbol survives only as a flash escape hatch: `smartamp` and `esp32wrover-dev` set it `=n` because Bluetooth plus a 1.92 MB app slot leaves 4–5 % free before Sendspin and ~1 % after. It puts a `/sendspin` WebSocket on the existing web server and advertises `_sendspin._tcp` on port 80. **PCM and FLAC everywhere; Opus on the S3/P4 only** (`CONFIG_SENDSPIN_OPUS`) — on the original ESP32 the decoder's state lands in PSRAM and a 20 ms packet takes ~7.7 ms to decode, which starves the httpd task that decodes it. Opus also needs a far deeper timeline (1024 blocks, 2 MB) because the server meters its queue in *bytes*, so the same budget buys ~10x the duration and anything past the window is rejected and later concealed. Pairing (static PIN via CPace, and the pairing PSK) and in-band re-handshaking are in place, so a session can be authenticated rather than merely encrypted; until a server pairs, the Sentinel PSK keeps it unpaired. It owns a *separate* `audio_engine_v2_t` from `audio_receiver.c`, because the receiver's is deliberately never torn down. Chunks must be re-cut into fixed 512-frame blocks: `audio_engine_v2_push_pcm()` rejects more than `frame_samples`, and `audio_timeline_phase_blocked()` requires block-aligned RTP. **AirPlay outranks it.** `audio_receiver_set_format()`/`audio_receiver_end_session()` drive an edge-triggered activity callback into `main.c`, which calls `sendspin_set_output_available()`; those two are the claim/release pair because both are immediate, whereas `PLAYBACK_EVENT_DISCONNECTED` can sit behind the RTSP DACP grace period for minutes. The release is deliberately *not* on `audio_receiver_stop()`, which also runs for a stream-level TEARDOWN — and that is a pause, so releasing there would have Music Assistant playing out loud the moment the phone pauses. Two more things suppress the release: an RTSP connection being *replaced* (`slot->is_old`) never releases, because `is_old` is set before the replacement is accepted and its SETUP already owns the claim; and `on_airplay_audio_active(false)` bails out while Bluetooth or the USB sink is streaming, since it is their `stop_airplay_services()` that ended the AirPlay session in the first place. The AirPlay services now stay up while Sendspin streams, so only the playback task changes hands. Reporting `available:false` on its own leaves the server's queue *stopped*, and a stopped queue never restarts itself — so the takeover also sends a `client/command` `pause` through the controller role and the release sends a `play`, queued rather than sent inline so the tick reports the state first. A gap in delivery is **not** a reason to re-anchor: the anchor still maps server time onto RTP, so `sendspin_player_skip_to()` moves the write position and the timeline conceals the hole. Only a rewind rebuilds the map, because only then has RTP stopped being a continuous function of server time.
-- **Sendspin has no cleartext mode.** Only `client/init`, `server/init` and `noise/handshake` travel in the open, as WebSocket *text* frames; everything after the split is a Noise transport message in a *binary* frame whose first decrypted byte is the Sendspin message type. `sendspin_noise.c` implements `Noise_KKpsk2_25519_ChaChaPoly_SHA256` on libsodium primitives — the server is the initiator, the board the responder. The prologue is the **raw wire bytes** of the two init messages, never a re-encoding. Without pairing the PSK is the spec's published **Sentinel** value, so a session is encrypted but not authenticated; `unpaired_access.enabled` is what tells the server we will accept that. Two easy-to-miss details: in a PSK-modified pattern every `e` token does `MixHash` **then** `MixKey`, and `MixKey`/`MixKeyAndHash` reset the nonce counter to 0. Nothing at all may leave the client between `client/init` and the first `server/activate`, not even a `client/time`.
-- **One processing path to I2S**: every source goes through `process_pcm()` in `audio_output.c` — channel mode, then the software EQ (`CONFIG_SOFTWARE_EQ`), then software volume (skipped under `CONFIG_DAC_CONTROLS_VOLUME`). AirPlay and Sendspin get it from the playback task; USB and Bluetooth sinks call `audio_output_write_pcm()`, which also carries a frame split across a ring-buffer wrap. A source that calls `audio_output_write()` directly skips all three, and must write in the I2S word size. That is 16-bit unless `CONFIG_I2S_32BIT_OUTPUT` is set: then the EQ hands over unrounded float (`audio_eq_process_float()`), the volume is applied at full precision, and the only rounding is into the 32-bit word. 16-bit words are still made in place, bit for bit as before.
-- **USB audio, two directions**: `defaults.usb` (`CONFIG_AUDIO_OUTPUT_USB`) makes the board a USB *source* — it appears as a microphone and AirPlay audio leaves over USB. `defaults.uac` (`CONFIG_USB_AUDIO_SINK`) makes it a USB *speaker* — the host plays into the same I2S DAC, which stops the AirPlay services while it streams. The UAC descriptor advertises a single rate, so `CONFIG_UAC_SAMPLE_RATE` must equal `CONFIG_OUTPUT_SAMPLE_RATE_HZ`.
-- **Eth/WiFi failover**: Ethernet preferred at boot; WiFi fallback if no cable. Hot-swap at runtime.
-- **Task stacks stay in internal RAM** (`main/spiram_task.h`): flash operations disable the cache, so a stack in SPIRAM trips `esp_task_stack_is_sane_cache_disabled()`. Large *local* buffers are the opposite problem — `CONFIG_ESP_MAIN_TASK_STACK_SIZE` is only 3584 bytes, so anything of that order belongs in a `heap_caps_calloc(..., MALLOC_CAP_SPIRAM)` allocation. Overflowing it corrupts whatever was allocated next, which shows up as unrelated driver failures.
-
-## TAS58xx notes
-
-- **Two parts, one driver.** The model is guessed from the I2C address (0x4C–0x4F → TAS5825M, 0x2C–0x2F → TAS5805M), then confirmed against the die ID in register 0x67; a disagreement is logged as a warning.
-- **A TAS5805M has no process flow.** PPC3 dumps are skipped for it (`tas58xx_load_hf()` returns early unless the model is a TAS5825M) and the input mixer refuses anything but stereo: `dac_tas58xx_can_route()` is false, `dac_tas58xx_set_mix()` returns `ESP_ERR_NOT_SUPPORTED`, init drops a stored routing, and `/api/bq` reports the amp as `mix_fixed` so the page greys the control out. Volume, mute and the 15 biquads per channel work on both parts, so the `/bq` web UI is the tuning route for a 5805M.
-- **A TAS5805M's biquads run at 96 kHz, not the I2S rate.** Its ROM flow converts every input to 96 kHz (88.2 kHz for the 44.1 kHz family) ahead of the EQ (TI SLOA263A, Process Flow 1), so `bq_design_fs()` designs its sections at `tas5805m_dsp_rate()` and `/api/bq` reports that rate. Designed at the I2S rate instead, every section plays an octave high at 48 kHz. Designed at 96 kHz, our coefficients match the PPC3-generated ones for this part to within 3 LSB. A TAS5825M's sections run at the I2S rate, because its DSP_CTRL (0x46) rate field is left at 00, the input rate. The two parts' 0x46 differ: on the TAS5805M it is undocumented and picks the ROM program (0x01 Flow 1, 0x11 the 48 kHz program), so both init sequences write it explicitly.
-- **PPC3 dump filenames**, searched most specific first: `tas5825m_fw<i>-<rate>.bin` → `tas5825m_fw-<rate>.bin` → `tas5825m_fw<i>.bin` → `tas5825m_fw.bin`. The unindexed names only stand in for device 0. `components/dac_tas58xx/ppc3_convert.py` produces them from a PPC3 export.
-- **`GET /api/bq/readback` shows what the chip holds.** `dac_tas58xx_bq_readback()` reads every section back out of coefficient RAM (each page's share separately, so a section that crosses a page checks the auto-increment the writes rely on) next to the block the chain designs at the current rate, and the endpoint lists the sections that differ, with the amp's power state, mute and EQ bypass. The chain is written on entering PLAY, so read while playing: an idle amp still holds the last stream's rate.
-- **Fault handling.** A clock fault is expected when the I2S clock stops at the end of a track, so it is logged and cleared rather than muting the amplifier; channel and global2 faults still mute. Rev D has no fault line at all and is polled instead.
-- **The analog gain follows the supply unless set by hand; the digital gain is the user's.** AGAIN (0x54) sets where digital full scale lands: 29.5 V peak at 0 dB, down to −15.5 dB, and the output clips at about 93 % of PVDD. `dac_tas58xx_clean_db()` gives the analog gain that matches a supply (−11 dB at 9 V, −4.5 dB at 20 V); below about 5.2 V it runs out at −15.5 dB and loud passages clip. With `dac_tas58xx_set_analog_auto()` on and a supply known (`dac_tas58xx_set_supply_mv()`, fed by the HUSB238A callback or the TAS5825M's PVDD readback), the driver writes that gain; while the supply is unknown it plays at `CONFIG_TAS58XX_ANALOG_GAIN_UNKNOWN_SUPPLY` (−16, the 5 V level, on the Mini config). The digital gain (`dac_tas58xx_set_full_volume_db()`, the level AirPlay's full volume maps to) is 0 dB unless set by hand, and nothing moves it for EQ boosts: the EQ page shows the room left. Running the supply match digitally at 0 dB analog left the output stage's own artefacts (faint clicks and a moving noise floor at very low volume) 11 dB higher than needed on 9 V. Automatic voltage (the highest offer up to `CONFIG_HUSB238A_MAX_VOLTS`) and automatic analog gain are both on unless turned off (NVS `pd_auto`, `again_auto`); setting either by hand turns its own off. Stored: `full_vol` and `analog_gain`, half-dB steps. The supply and both gains are set on the Speaker page (`/`), the digital gain also on `/bq` (`/api/audio/digital-gain` takes `{"db"}`, `{"analog_db"}` or `{"analog_auto": bool}`; `/api/power/usb-pd` takes `{"auto": bool}`). The HUSB238A trigger forgets on power loss and is asked again on every boot, and only for the fixed 5–20 V offers, never EPR.
+- **PSRAM is not optional**: the jitter buffer, the AAC decoder's scratch, the timeline and the display frame live there.
+- **Task stacks stay in internal RAM** (`main/spiram_task.h`): flash operations disable the cache, so a stack in SPIRAM trips `esp_task_stack_is_sane_cache_disabled()`. Large *local* buffers are the opposite problem: `CONFIG_ESP_MAIN_TASK_STACK_SIZE` is 3584 bytes, so anything of that order belongs in a `heap_caps_calloc(..., MALLOC_CAP_SPIRAM)` allocation.
+- **Internal DRAM is the binding constraint** with Wi-Fi and the BT controller resident; `main.c` logs it per startup stage (`log_dram()`).
+- **Display**: an RGB565 frame in PSRAM drawn by `mch2022/gfx.c` + `mch2022/ui.c` with Saira Condensed (`scripts/gen_mch2022_fonts.py`), only changed rows redrawn (`ui_damage()`). The panel's cool cast is corrected on the way out (`PANEL_GAMMA`/`PANEL_GAIN_*`), so the frame and host PNGs keep the design's colours. `CONFIG_ESP32_REV_MIN_3` drops the PSRAM cache workaround. The backlight is an RP2040 register (`board_display_backlight()`).
+- **Web UI**: pages in `data/www` are built into the firmware (`scripts/gen_www_embedded.py`) and served through `STATIC_FILES` in `web_server.c`. Each loads `/shell.js` first, which draws the navigation, the status strip (polls `/api/status`), the restart banner and the log drawer, and gives pages `Shell.get/post` (one request at a time: the server has few sockets), `Shell.info()`, `Shell.tick()` and `Shell.refresh()`. A setting that needs a restart belongs in the `restart` list of `status_handler`.
+- **Audio pipeline**: receiver → decode worker → RTP-addressed timeline → scheduler → `audio_output`. The scheduler anchors on the sender's clock (PTP for AirPlay 2, NTP for AirPlay 1), prerolls, then closes a drift servo against the DMA play position.
+- **One processing path to I2S**: every source goes through `process_pcm()` in `audio_output.c` — channel mode, the software EQ, then software volume (the MS4344 has none). AirPlay and Sendspin get it from the playback task; Bluetooth calls `audio_output_write_pcm()`. The gain comes from `playback_control_output_volume_q15()`: AirPlay's session level, otherwise the local level and mute.
+- **Output source indirection**: the playback task pulls through `audio_output_read_source()` (`audio_output_common.c`), which defaults to `audio_receiver_read` until something calls `audio_output_set_source()`. That is how Sendspin renders from its own engine without touching the AirPlay path.
+- **Source priority**: Bluetooth suspends AirPlay while connected; AirPlay outranks Sendspin. `audio_receiver_set_format()`/`audio_receiver_end_session()` drive an edge-triggered activity callback into `main.c`, which calls `sendspin_set_output_available()`. The release is deliberately *not* on `audio_receiver_stop()`, which also runs for a stream-level TEARDOWN — a pause. A takeover also sends the Sendspin server a `pause` and the release a `play`, because a stopped queue never restarts itself.
+- **Sendspin**: compiled in, but `settings_sendspin_enabled()` gates `sendspin_init()`, defaults to off and only takes effect on a restart, so it costs nothing until switched on. PCM and FLAC (no Opus on the ESP32: decoding starves the httpd task). It owns a *separate* `audio_engine_v2_t`; chunks are re-cut into fixed 512-frame blocks. A gap in delivery is not a reason to re-anchor — only a rewind rebuilds the map.
+- **Sendspin has no cleartext mode.** Only `client/init`, `server/init` and `noise/handshake` travel in the open as text frames; everything after is a Noise transport message in a binary frame. `sendspin_noise.c` implements `Noise_KKpsk2_25519_ChaChaPoly_SHA256` on libsodium (server initiates). The prologue is the raw wire bytes of the two init messages. Without pairing the PSK is the spec's Sentinel value. In a PSK pattern every `e` token does `MixHash` then `MixKey`, and `MixKey`/`MixKeyAndHash` reset the nonce counter. Nothing may leave the client between `client/init` and the first `server/activate`.
+- **Bluetooth**: bonds from `esp_bt_gap_get_bond_device_list`, names in NVS namespace `bt_names`. Hidden from pairing = connectable but not discoverable. Cover art over AVRCP: connect the cover-art OBEX channel on `REMOTE_FEATURES_EVT`, then re-request metadata — the handle is only sent once it is up. No outgoing connect: with one ACL the controller refuses to page, and with two an iPhone stalls the AVDTP open for ~20 s.
 
 ## Code Quality
 
-**Requirements**: ESP-IDF >= 6.1. CI and PlatformIO use a platform/toolchain matching that minimum.
+**Formatting**: clang-format 22.1.4, LLVM style, 2-space indent, 80 columns (`scripts/format.sh`, `--check` in CI).
 
-**Formatting**: LLVM-style, 2-space indent, 80-char column limit. See `.clang-format`.
+**Linting**: clang-tidy (`scripts/lint.sh`, needs an ESP-IDF environment; it lints the `mch2022-bt` and `mch2022-emu` configurations).
 
-**Linting**: clang-tidy with bugprone, performance, portability, and readability checks. See `.clang-tidy`.
+**Pre-commit hook**: `git config core.hooksPath .githooks` — formats staged C/H files, runs clang-tidy when `build/compile_commands.json` exists.
 
-**Pre-commit hook**: auto-formats staged C/H files with clang-format, runs clang-tidy (requires `build/compile_commands.json`). Install via `git config core.hooksPath .githooks`.
+**CI** (`.github/workflows/ci.yml`): formatting and every host test, clang-tidy, then builds `mch2022-bt` and `mch2022-emu` with `idf.py` and uploads the app binaries.
 
-**CI** (`.github/workflows/`), five workflows:
-- `ci.yml` — on push to `main`, and on every PR to `main` or `staging`. A `changes` job skips the firmware jobs for a Markdown-only PR; `format-check` (clang-format), `lint-check` (clang-tidy against an esp32s3 build), `output-backends` (links the spdif and usb backends, which the release matrix never covers) and `build` follow. **`ci-gate` is the one required check** — it runs unconditionally and treats skipped as fine, so branch protection does not have to list every matrix job.
-- `build.yml` — reusable, and the entry point for the release matrix. The matrix itself is `.github/workflows/targets.json`, because a matrix has to be JSON before `fromJSON` can filter it. Every entry there gets a published `airplay2-receiver-<name>.bin` and needs a matching `docs/firmware/<name>.json`. Entries flagged `"core": true` are the subset a **pull request** builds — one per chip and per `components/boards/` directory; a push to `main`, a push to `staging` and a tag build the lot. `fail-fast: false`, so a broken board no longer cancels the rest. Targets: esp32s3, waveshare-esp32s3, esp32s2, squeezeamp-bt, squeezeamp-4m, smartamp, the esparagus ones (audio-brick-bt, -s3, -dual-dac, -dual-uac, louder-bt, louder-s3, echo) and the Sonocotta dock boards (hifi-, loud-, amped-, louder- variants). **An ESP32 board's published binary is always the Bluetooth one** — the non-BT envs still exist, they just are not released.
-- `release.yml` — on a `v*` tag. Refuses to release unless the tag matches `version.txt` and points at a commit on `main`, then publishes the merged binaries.
-- `beta.yml` — on push to `staging`. Same matrix, published to a rolling `beta` pre-release that is deleted and recreated each time so the tag follows the staging tip. Because the matrix does not fail fast, `publish` runs on `always()` and ships whatever built, warning about each missing target; it only errors when nothing built at all. Fails if `version.txt` on staging is not strictly greater than the latest release, so **bump `version.txt` on staging right after a release**.
-- `docs.yml` — `zensical build --strict --clean`, bundles the latest release binaries into `site/firmware/` and the beta ones into `site/firmware/beta/` for the browser installer, and deploys to Pages. **`docs-build` is a required check**, so its `pull_request` trigger is deliberately unfiltered.
+**Host tests**: `for t in tests/*/run.py; do python3 "$t"; done`. Each compiles the real code with the host C compiler and small mocks: PTP filter, EQ, biquad shapes, resend tracker, binary plists, scheduler, timeline, per-output delay, Wi-Fi reconnect, the AirPlay 2 event channel (`rtsp_remote`, needs libsodium via pkg-config and local sockets), the badge's buttons, and its screens: `tests/mch2022_ui/run.py` renders every screen to PNGs in `tests/mch2022_ui/out/` with the real fonts, failing if anything is drawn in the side margins. `tests/bq_page/run.py` needs Node.js: it lifts the filter code out of `data/www/bq.html` and checks the page draws exactly what the firmware designs.
 
-A release created with `GITHUB_TOKEN` does not fire the `release` event, so `release.yml` and `beta.yml` both `gh workflow run docs.yml` explicitly. `workflow_dispatch` is one of only two events that escape the recursion guard.
+**Hatchery**: `hatchery/` holds the icon (`scripts/gen_hatchery_icon.py`) and the description; `scripts/hatchery_bundle.py` checks a `mch2022-bt` binary (this app, fits, not `-dirty`) and writes `main.bin`, `icon.png`, `README.md` for the upload form. CI uploads that folder as the `hatchery` artifact. See `docs/hatchery.md`.
 
-The `pull_request` triggers in `ci.yml` and `docs.yml` are unfiltered on purpose: a required check whose workflow never fires sits "Expected" forever and blocks the merge. Both list `staging` as well as `main`, because **PRs are raised against `staging`** — a branch filter of just `main` means a PR to `staging` gets no checks at all.
-
-**Local tooling** (in `scripts/`):
-```bash
-scripts/format.sh          # Format all C/H files (excludes u8g2 submodule)
-scripts/lint.sh            # Run clang-tidy on all C/H files
-scripts/lint.sh --fix      # Attempt to auto-fix clang-tidy issues
-```
-
-**Host tests**: `tests/pcm51xx/run.py`, `tests/tas5805m_rate/run.py`, `tests/ptp_clock/run.py`, `tests/audio_eq/run.py`, `tests/rtp_resend/run.py`, `tests/bplist/run.py`, `tests/husb238a/run.py`, `tests/audio_scheduler/run.py`, `tests/audio_timeline/run.py`, `tests/tas58xx_peak/run.py`, `tests/tas58xx_bq/run.py`, `tests/max98091/run.py`, `tests/flow3r_buttons/run.py`, `tests/mch2022_buttons/run.py`, `tests/flow3r_board/run.py`, `tests/flow3r_flash/run.py`, `tests/rtsp_remote/run.py`, `tests/le_audio_bis/run.py`, `tests/le_audio_crypto/run.py` and `tests/wifi_reconnect/run.py` compile the real driver, TAS5805M filter-rate, PTP filter, EQ, resend-tracker, binary-plist, USB-PD trigger, scheduler, timeline, filter-peak and TAS58xx filter-design code with the host C compiler, using small mocks where needed, and run in CI's `format-check` job. The TAS5805M suite also uses Node.js to check the actual EQ page and driver/UI round trips. `tests/bq_page/run.py` also needs Node.js: it lifts the filter code out of `data/www/bq.html` and checks the page draws exactly what the firmware designs. `tests/max98091/run.py` also compiles the flow3r firmware's own codec driver (vendored in `tests/max98091/flow3r_ref/`) and checks both leave the codec in the same state. `tests/rtsp_remote/run.py` runs the AirPlay 2 event channel (remote control) against a sender played by Python with its own HKDF and ChaCha20-Poly1305; it needs libsodium via pkg-config and skips without it. `tests/le_audio_crypto/run.py` checks BIG encryption against RFC 4493, the Core spec's h6/h7 samples and NIST CCM; it needs an Mbed TLS 4 install in `MBEDTLS_PREFIX` and skips without one. `tests/wifi_reconnect/run.py` includes `main/network/wifi.c` itself and plays the Wi-Fi driver, to check which AP a reconnect locks to: an AP that refuses (status in the auth/association response) is passed over at once, one that does not answer only after two attempts in a row. `tests/round_ui/run.py` builds LVGL from `managed_components/` for the host and renders every flow3r screen to PNGs in `tests/round_ui/out/`, failing if anything is drawn outside the round panel. `tests/mch2022_ui/run.py` does the same for the MCH2022 badge's screens (`components/display/mch2022/` with the real fonts, PNGs in `tests/mch2022_ui/out/`), failing if anything is drawn in the side margins. There is no test framework beyond that; everything else needs testing on hardware.
-
-## flow3r notes
-
-- **Never flash a bootloader or partition table to a flow3r.** The badge's recovery bootloader boots `ota_0` at 0x90000 (or recovery at 0x10000 with the right shoulder button held); `components/boards/partitions-flow3r.csv` only tells the build the app's slot. `scripts/flow3r_flash.py` checks the badge's table, backs up its flash once and writes the app alone; `upload_protocol = custom` routes `pio -t upload` through it.
-- **The codec runs left-justified** (`CONFIG_I2S_FORMAT_LEFT_JUSTIFIED`), as flow3r sets it up: its legacy I2S flags resolved to MSB framing. `components/dac_max98091` replays the flow3r init sequence; change it only with `tests/max98091/run.py` passing.
-- **PlatformIO never runs build-time custom commands**: generated sources (`www_embedded.c`, the TTF as a C array) are written at CMake configure time with `execute_process`.
-- **Battery and pickup wake.** `board_battery_read()` feeds the round UI (ready line, playing footer, info page) and `/api/status` (`battery: {percent, charging}`). The BMI270 (0x68, same I2C bus) is brought up by `flow3r_imu.c` with Bosch's 8 KB configuration file (`bmi270_config.c`, BSD-3) and read at 20 Hz; `flow3r_motion.c` (host-tested in `tests/flow3r_board`) reports a pickup after 3 s of lying still, which wakes an idle-blanked screen but not one switched off by hand. `CONFIG_FREERTOS_HZ` is 100: `pdMS_TO_TICKS()` of anything under 10 ms is no wait at all, which made the sensor NACK the write after its soft reset.
-- **Battery life.** With `CONFIG_WIFI_IDLE_POWER_SAVE` (flow3r only) Wi-Fi sleeps between beacons (`WIFI_PS_MIN_MODEM`) while no source is connected and is awake from CONNECTED to DISCONNECTED (`on_playback_power()` in `main.c`); the codec is shut down (SHDN) on `DAC_POWER_OFF`, which is also its state from boot until the first session; and Auracast looks for broadcasts with 30 ms of every 300 ms, switching to 30 of 60 only to sync. `/api/status` reports `battery.mv`; `scripts/flow3r_battery_log.py` logs it and `--report` gives mV/h per stretch off the charger, the only way to compare builds (nothing measures current).
-- **Testing without a phone.** `scripts/airplay_send.py <ip> --make-pause-test x.wav` plays a WAV through pyatv (a venv with `pip install pyatv`; it is Home Assistant's sender), at the bottom of the volume range. pyatv speaks AirPlay 2 with PCM (`ct=1`) and NTP timing, both handled for it (`rtsp_codec_configure()`, the NTP branch of the initial SETUP); its MRP tunnel has to be off. `scripts/serial_log.py` keeps a timestamped console log. A Mac pausing a realtime stream keeps sending digital silence and says nothing else, so 3 s of exact zeros count as a pause (`track_realtime_silence()` in `audio_stream.c`), which is what the pause test file checks.
-- Hardware reference: flow3r-hardware `boards/bot/bot.kicad_sch` (U6/U7 MAX7321 pin map, BQ24074 `~CHG`, `LED_POWER_EN`, `LCD_RST`).
-- **Auracast receiver** (`components/le_audio_bis`, `main/audio/auracast_sink.c`, flow3r only via `CONFIG_LE_AUDIO_BIS`/`CONFIG_AURACAST_SINK`). The S3 controller has no ISO support: `bis_ctrl.c` `--wrap`s four functions of `libbtdm_app_flash.a` (needs `CONFIG_BT_CTRL_RUN_IN_FLASH_ONLY`) and runs each (BIS, subevent) as a periodic sync on activities 6–9 (`BT_CTRL_BLE_MAX_ACT=10`), switched to the RX-test CS format (0x1D, the only one that stores a non-AUX payload), its channel set per event by `__wrap_r_sch_prog_push` and the event ended with RWBLECNTL bit 26. Things that look optional are not: clearing the hardware's type-error bit (else lld_sync drops every packet); freeing the EM rx buffer of swallowed reports (else reception stops after ~10 packets); forcing the sync's coexistence priority high every event (else Wi-Fi takes 5 of 6 events), but not while Wi-Fi associates; clearing bit 26 again at the end of each of our events (left set it ends the next event of any activity and the core asserts in rwble.c); `CONFIG_SPI_FLASH_AUTO_SUSPEND` (an NVS write with the cache off makes an event overrun, same assert); and waking esp_timer's task from the abort timer's ISR callback. That last one works around IDF 6.1's `timer_alarm_handler()`: when an alarm interrupt finds a task timer due as well as an ISR timer, it drops the task timer's alarm and leaves the task asleep, so every task-dispatched timer stops until a new one is armed ahead of the rest. Wi-Fi's driver timers are among them (after a `bcn_timeout` the probe phase never ended and the badge stayed off the network) and so is mDNS's service timer (it kept receiving queries and answered none, so only a Mac that had cached the boot announcements still listed the badge). `/api/system/info` shows it under `mdns`: `timer_ticks` grows by 10 a second when healthy, and a `pcb` entry with a negative `next_tx_ms` is a send that is overdue. `components/le_audio_bis/README.md` has the controller internals used. The CMakeLists refuses any other controller library (SHA-256). Component requirements must stay unconditional: they are resolved before Kconfig. Plays as a pull source like Sendspin, below AirPlay and Sendspin. Wi-Fi sleeps only while no source is connected (see Battery life): an earlier build that kept it in modem sleep missed mDNS multicast and dropped off AirPlay's device list, so check reachability with the mDNS watcher after touching power save. A broadcast that ends on its own stops the playback task, so `on_airplay_activity()` in `main.c` restarts it for every AirPlay session, not only when it takes over a playing broadcast. The mDNS task runs at priority 5 (`CONFIG_MDNS_TASK_PRIORITY`) on either core (the controller task holds core 0 for long stretches while a sync starts or stops), above LVGL and the display: at 1 it starved, its 16-slot action queue filled and the "interface up" event of a Wi-Fi reconnect was dropped, leaving the badge off AirPlay's list; `mdns_airplay_refresh()` re-announces after every reconnect anyway, and `/api/system/info` has queue counters under `mdns`. `spikes/le_audio_bis` is a console test firmware for it.
-
-## Documentation site
-
-The site is built with **Zensical**, not mkdocs — it reads `mkdocs.yml` natively, and mkdocs is not installed.
-
-```bash
-python3 -m venv ~/.venvs/airplay-docs
-~/.venvs/airplay-docs/bin/pip install -r docs/requirements.txt
-~/.venvs/airplay-docs/bin/zensical build --strict --clean   # ~0.5 s
-~/.venvs/airplay-docs/bin/zensical serve                    # http://localhost:8000
-```
-
-`--strict` turns a broken internal link into a build failure, which is the main thing worth checking locally. A new page **must** be added to `nav:` in `mkdocs.yml` or it is unreachable. Output lands in `site/`, which is gitignored.
-
-VS Code's built-in Markdown preview does not understand `!!!` admonitions or `===` tabs and renders them as code blocks. That is a preview limitation, not a broken page — check with a real build before "fixing" the source.
-
-## Adding a board
-
-1. `config/sdkconfig.defaults.<board>` with the pins and Kconfig selections.
-2. A `[env:<board>]` in `platformio.ini`, layering that file after `config/sdkconfig.defaults`.
-3. A board directory under `components/boards/` if it needs its own init.
-4. A page under `docs/boards/` **and** an entry in `nav:`.
-5. For a board that should ship prebuilt firmware: an entry in `.github/workflows/targets.json` **and** a matching `docs/firmware/<name>.json` ESP Web Tools manifest, whose `parts[0].path` must equal `airplay2-receiver-<name>.bin`. Set `"core": true` only if the board brings new board-support code or a new chip — that flag is what a pull request builds. The docs workflow drops any manifest whose binary is missing from the release.
-6. An install card (stable + beta buttons) in `docs/getting-started/flashing.md`.
+**Testing on the badge**: `scripts/serial_log.py` keeps a timestamped console log (the ESP32 console is the first of the badge's two USB serial ports). `scripts/airplay_send.py <ip> --make-pause-test x.wav` plays a WAV through pyatv. A Mac pausing a realtime stream keeps sending digital silence, so 3 s of exact zeros count as a pause (`track_realtime_silence()` in `audio_stream.c`).

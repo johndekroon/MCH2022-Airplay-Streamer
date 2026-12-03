@@ -10,11 +10,8 @@ continue to apply.
 
 | Component | Path | License |
 | --- | --- | --- |
-| [u8g2](https://github.com/olikraus/u8g2) by Oliver Kraus (git submodule) | `components/u8g2` | BSD-2-Clause |
-| [u8g2-hal-esp-idf](https://github.com/mkfrey/u8g2-hal-esp-idf) by Neil Kolban and Markus Frey | `components/u8g2-hal-esp-idf` | Apache-2.0 |
 | Resampler by David Bryant | `components/audio-resampler` | BSD-3-Clause |
-| TinyUSB descriptors by Ha Thach, adapted | `main/usb/usb_descriptors.c` | MIT |
-| TinyUSB configuration from Espressif, adapted | `main/usb/tusb_config.h` | Apache-2.0 |
+| Saira Condensed by the Saira Project Authors, and the font blobs made from it | `components/display/mch2022/fonts` | OFL-1.1 |
 
 Every other C and header file in `main/` and `components/` carries an SPDX
 header identifying it as GPL-3.0-or-later.
@@ -23,7 +20,7 @@ header identifying it as GPL-3.0-or-later.
 
 These are pulled from the Espressif component registry by the IDF Component
 Manager and are not stored in this repository, but they are linked into the
-firmware binaries published in GitHub releases.
+firmware.
 
 | Component | License | GPL-3.0 compatible |
 | --- | --- | --- |
@@ -31,12 +28,7 @@ firmware binaries published in GitHub releases.
 | `espressif/esp_audio_codec` (ALAC and AAC decoders, precompiled) | Espressif Modified MIT | **No** — see below |
 | `espressif/mdns` | Apache-2.0 | Yes |
 | `espressif/libsodium` | ISC | Yes |
-| `espressif/tinyusb` | MIT | Yes |
-| `espressif/usb_device_uac` | Apache-2.0 | Yes |
-| `espressif/led_strip` | Apache-2.0 | Yes |
-| `espressif/esp_lvgl_port` | Apache-2.0 | Yes |
-| `espressif/cmake_utilities` | Apache-2.0 | Yes |
-| `lvgl/lvgl` | MIT | Yes |
+| `espressif/cjson` | MIT | Yes |
 
 ### espressif/esp_audio_codec
 
