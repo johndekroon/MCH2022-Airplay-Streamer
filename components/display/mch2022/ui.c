@@ -69,6 +69,9 @@ static int label(gfx_t *g, ui_font_t font, uint16_t color, float spacing_em,
 }
 
 // Upper case for ASCII and Latin-1 letters, other characters as they are.
+// s[1] is read only after a non-NUL s[0], so it is still in the string; the
+// analyzer cannot see that through the loop.
+// NOLINTBEGIN(clang-analyzer-security.ArrayBound)
 static void upper(char *dst, size_t len, const char *src) {
   size_t i = 0;
   const uint8_t *s = (const uint8_t *)src;
@@ -87,6 +90,7 @@ static void upper(char *dst, size_t len, const char *src) {
   }
   dst[i] = '\0';
 }
+// NOLINTEND(clang-analyzer-security.ArrayBound)
 
 static void format_time(char *buf, size_t len, uint32_t s) {
   if (s >= 3600) {
@@ -603,7 +607,7 @@ static void draw_eq_advanced(gfx_t *g, const ui_menu_t *m) {
     const bool sel = m->cursor == i;
     gfx_rect(g, x, top, 1, 96, C_LILAC);
     const float y = (float)zero - (float)m->eq_half_db[i] * 2.0f;
-    const float y0 = y < zero ? y : (float)zero;
+    const float y0 = y < (float)zero ? y : (float)zero;
     if (y != (float)zero) {
       gfx_round_rect(g, (float)x - 1.0f, y0, 3.0f, fabsf(y - (float)zero), 1.5f,
                      C_LILAC);
@@ -831,6 +835,9 @@ bool ui_damage(const ui_state_t *before, const ui_state_t *now, int *y0,
     a.muted = b->muted;
   }
 #undef DAMAGE
+  // Both states are zeroed before they are filled in, so their padding
+  // agrees; were it ever not to, the cost is one full redraw.
+  // NOLINTNEXTLINE(bugprone-suspicious-memory-comparison)
   if (memcmp(&a, b, sizeof(a)) != 0) {
     *y0 = 0;
     *y1 = H;

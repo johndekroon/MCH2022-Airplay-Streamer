@@ -13,17 +13,13 @@
 
 static const char *TAG = "rtsp_crypto";
 
-// Send all data, handling partial sends
+// Send all data. A blocking send only comes back short when its SO_SNDTIMEO
+// ran out (the event channel sets one): the peer stopped reading, so give up
+// rather than wait the whole timeout again for the rest, as lwIP and Linux
+// would.
 static int send_all(int socket, const uint8_t *data, size_t len) {
-  size_t sent = 0;
-  while (sent < len) {
-    ssize_t r = send(socket, data + sent, len - sent, 0);
-    if (r <= 0) {
-      return -1;
-    }
-    sent += (size_t)r;
-  }
-  return 0;
+  ssize_t r = send(socket, data, len, 0);
+  return r == (ssize_t)len ? 0 : -1;
 }
 
 int rtsp_crypto_read_block_with(int socket, const uint8_t *key,

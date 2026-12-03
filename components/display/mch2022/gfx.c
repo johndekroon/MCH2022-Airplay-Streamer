@@ -90,6 +90,8 @@ void gfx_rect(gfx_t *g, int x, int y, int w, int h, uint16_t c) {
       row[xx++] = c;
     }
     // Two pixels a store: the frame lives in PSRAM, where stores are dear.
+    // xx is even here, so the word is aligned.
+    // NOLINTNEXTLINE(bugprone-casting-through-void)
     uint32_t *words = (uint32_t *)(void *)&row[xx];
     for (; xx + 1 < x1; xx += 2) {
       *words++ = pair;

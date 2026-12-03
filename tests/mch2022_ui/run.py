@@ -26,18 +26,18 @@ OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / "out"
 CC = shlex.split(os.environ.get("CC", "cc"))
 with tempfile.TemporaryDirectory(prefix="mch2022-ui-") as tmp:
     binary = Path(tmp) / "mch2022_ui_test"
-    # tas58xx_biquad.h wants esp_err.h, which is all it takes from ESP-IDF.
+    # biquad.h wants esp_err.h, which is all it takes from ESP-IDF.
     (Path(tmp) / "esp_err.h").write_text(
         "typedef int esp_err_t;\n#define ESP_OK 0\n#define ESP_FAIL -1\n")
     result = subprocess.run(
         CC + [
-            "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
+            "-std=gnu11", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
             "-fsanitize=address,undefined", "-fno-omit-frame-pointer",
             "-I", str(UI), "-I", tmp,
-            "-I", str(ROOT / "components" / "dac_tas58xx"),
+            "-I", str(ROOT / "components" / "biquad"),
             str(HERE / "test.c"), str(UI / "gfx.c"), str(UI / "ui.c"),
             str(UI / "menu.c"), str(UI / "eq.c"),
-            str(ROOT / "components" / "dac_tas58xx" / "tas58xx_biquad.c"),
+            str(ROOT / "components" / "biquad" / "biquad.c"),
             "-lz", "-lm", "-o", str(binary),
         ],
     )

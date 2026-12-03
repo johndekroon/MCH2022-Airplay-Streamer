@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory(prefix="wifi-reconnect-tests-") as temporary:
         shim.write_text('#include "mocks.h"\n')
 
     command = shlex.split(os.environ.get("CC", "cc")) + [
-        "-std=c11", "-Wall", "-Wextra", "-Werror", "-g",
+        "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-g",
         "-Wno-unused-function", "-Wno-unused-parameter",
         "-fsanitize=address,undefined", "-fno-omit-frame-pointer",
         "-I", str(build), "-I", str(HERE),
