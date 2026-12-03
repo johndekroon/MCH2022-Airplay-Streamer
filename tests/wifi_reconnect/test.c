@@ -223,7 +223,7 @@ esp_err_t esp_read_mac(uint8_t *mac, esp_mac_type_t type) {
 }
 
 esp_err_t settings_get_device_name(char *name, size_t len) {
-  snprintf(name, len, "flow3r");
+  snprintf(name, len, "MCH2022 badge");
   return ESP_OK;
 }
 void settings_device_name_to_hostname(const char *name, char *out, size_t len) {

@@ -50,8 +50,8 @@ async def play(host, path, volume, version):
     from pyatv.storage.memory_storage import MemoryStorage
 
     loop = asyncio.get_running_loop()
-    # The receiver can miss a query while Bluetooth has the radio (an
-    # Auracast sync), so a miss is tried again.
+    # The receiver can miss a query while Bluetooth has the radio, so a miss
+    # is tried again.
     for _ in range(5):
         confs = await pyatv.scan(loop, hosts=[host], timeout=5)
         if confs:

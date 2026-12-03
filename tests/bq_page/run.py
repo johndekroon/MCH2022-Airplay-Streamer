@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the /bq page draws the filters the TAS58xx firmware designs.
+"""Check the /bq page draws the filters the firmware designs.
 
 Requires Python 3, a C compiler and Node.js; no ESP-IDF installation or
 hardware needed. Run from any directory with: python3 tests/bq_page/run.py
@@ -23,9 +23,9 @@ with tempfile.TemporaryDirectory(prefix="bq-page-tests-") as temporary:
         "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-g", "-O1",
         "-fsanitize=address,undefined", "-fno-omit-frame-pointer",
         "-I", str(build),
-        "-I", str(ROOT / "components/dac_tas58xx"),
+        "-I", str(ROOT / "components/biquad"),
         str(HERE / "designs.c"),
-        str(ROOT / "components/dac_tas58xx/tas58xx_biquad.c"),
+        str(ROOT / "components/biquad/biquad.c"),
         "-lm", "-o", str(build / "designs"),
     ]
     print("/bq page curve against the firmware's designs", flush=True)

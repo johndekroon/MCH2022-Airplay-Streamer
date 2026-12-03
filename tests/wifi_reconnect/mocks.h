@@ -210,7 +210,7 @@ esp_err_t esp_read_mac(uint8_t *mac, esp_mac_type_t type);
 
 // ---- sdkconfig
 
-#define CONFIG_DEFAULT_AP_SSID     "flow3r-AirPlay"
+#define CONFIG_DEFAULT_AP_SSID     "MCH2022-AirPlay"
 #define CONFIG_DEFAULT_AP_PASSWORD ""
 
 // ---- the firmware's settings

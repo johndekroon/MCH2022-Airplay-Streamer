@@ -12,10 +12,9 @@
  *
  * This started as an RTSP-only observer list, which was fine while exactly one
  * input could be running: whatever AirPlay said was the truth, and Bluetooth
- * and the USB sink borrowed its event types to say the same kind of thing.
- * Once two inputs can play at once that breaks down — the first one to stop
- * would tell the LED, the display and the board's amplifier power hook that
- * playback had finished while the other was still feeding I2S.
+ * borrowed its event types to say the same kind of thing. Once two inputs can
+ * play at once that breaks down — the first one to stop would tell the
+ * display that playback had finished while the other was still feeding I2S.
  *
  * So inputs no longer speak to listeners directly. Each one reports its own
  * state through playback_events_emit(), and the aggregate below is what
@@ -29,9 +28,7 @@ typedef enum {
   PLAYBACK_SOURCE_NONE = 0,
   PLAYBACK_SOURCE_AIRPLAY,
   PLAYBACK_SOURCE_BLUETOOTH,
-  PLAYBACK_SOURCE_USB,
   PLAYBACK_SOURCE_SENDSPIN,
-  PLAYBACK_SOURCE_AURACAST,
   PLAYBACK_SOURCE_COUNT,
 } playback_source_t;
 

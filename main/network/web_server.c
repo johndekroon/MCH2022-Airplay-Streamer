@@ -23,13 +23,9 @@
 #include "board_common.h"
 #include "mdns_airplay.h"
 #include "settings.h"
-#include "led.h"
 #include "wifi.h"
 #include "ethernet.h"
-#include "ota.h"
-#ifdef CONFIG_WEB_UI_EMBEDDED
 #include "www_embedded.h"
-#endif
 #include "log_stream.h"
 #include "rtsp_server.h"
 #include "playback_events.h"
@@ -44,54 +40,7 @@
 #include "sendspin.h"
 #endif
 
-#ifdef CONFIG_AURACAST_SINK
-#include "auracast_sink.h"
-#include "bis_ctrl.h"
-#endif
-
-#ifdef CONFIG_DAC_TAS58XX
-#include "dac_tas58xx.h"
-#endif
-
-#ifdef CONFIG_SOFTWARE_EQ
 #include "audio_eq.h"
-#endif
-
-#ifdef CONFIG_SOFTWARE_EQ_AB
-#include "eq_ab.h"
-#endif
-
-/* The /bq page and API run on the TAS58xx DSP or, for plain DACs, in
- * software. */
-#if defined(CONFIG_DAC_TAS58XX) || defined(CONFIG_SOFTWARE_EQ)
-#define HAS_BQ_API 1
-#endif
-
-#ifdef CONFIG_HUSB238A
-#include "husb238a.h"
-#endif
-
-#ifdef CONFIG_DAC_TAS57XX
-#include "dac_tas57xx.h"
-#endif
-
-/* Sub level-trim (2.1 subwoofer) is a TAS57xx concept: that driver flags one
- * device as the sub and offsets it from the master volume. The TAS58xx driver
- * trims every amplifier independently instead, through /api/bq. */
-#if defined(CONFIG_DAC_TAS57XX)
-#define DAC_HAS_SUB_OFFSET       1
-#define DAC_SUB_OFFSET_MIN_DB    TAS57XX_SUB_OFFSET_MIN_DB
-#define DAC_SUB_OFFSET_MAX_DB    TAS57XX_SUB_OFFSET_MAX_DB
-#define dac_get_sub_offset_db()  dac_tas57xx_get_sub_offset_db()
-#define dac_set_sub_offset_db(x) dac_tas57xx_set_sub_offset_db(x)
-/* The trim only moves devices flagged is_sub, which is index > 0, so a
- * single-amplifier board has nothing for it to act on. */
-#define dac_has_sub() (dac_tas57xx_get_device_count() > 1)
-/* Per-channel level and mute, which only the TAS57xx driver implements. */
-#define DAC_HAS_CH_TRIM    1
-#define DAC_CH_TRIM_MIN_DB TAS57XX_CH_TRIM_MIN_DB
-#define DAC_CH_TRIM_MAX_DB TAS57XX_CH_TRIM_MAX_DB
-#endif
 
 static const char *TAG = "web_server";
 static httpd_handle_t s_server = NULL;
@@ -239,78 +188,43 @@ static esp_err_t test_action_handler(httpd_req_t *req) {
 }
 #endif
 
-#define SPIFFS_CHUNK_SIZE 1024
-
-static esp_err_t serve_spiffs_file(httpd_req_t *req, const char *path,
-                                   const char *content_type) {
-  // The image only ever stores <path>.gz, so trying the plain name first is
-  // what lets a page uploaded over /api/fs replace the one that shipped.
-  bool gzipped = false;
-  FILE *f = fopen(path, "r");
-  if (!f) {
-    char gz_path[96];
-    snprintf(gz_path, sizeof(gz_path), "%s.gz", path);
-    gzipped = true;
-    f = fopen(gz_path, "r");
-  }
-  if (!f) {
-#ifdef CONFIG_WEB_UI_EMBEDDED
-    // No storage partition on this board: the pages are in the firmware.
-    const uint8_t *data = NULL;
-    size_t len = 0;
-    if (www_embedded_find(path, &data, &len)) {
-      httpd_resp_set_type(req, content_type);
-      httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
-      return httpd_resp_send(req, (const char *)data, (ssize_t)len);
-    }
-#endif
-    ESP_LOGE(TAG, "Failed to open %s", path);
+static esp_err_t serve_www_file(httpd_req_t *req, const char *name,
+                                const char *content_type) {
+  const uint8_t *data = NULL;
+  size_t len = 0;
+  if (!www_embedded_find(name, &data, &len)) {
+    ESP_LOGE(TAG, "No page %s", name);
     httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "File not found");
     return ESP_FAIL;
   }
   httpd_resp_set_type(req, content_type);
-  if (gzipped) {
-    httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
-  }
-  char buf[SPIFFS_CHUNK_SIZE];
-  size_t n;
-  do {
-    n = fread(buf, 1, sizeof(buf), f);
-    if (n > 0 && httpd_resp_send_chunk(req, buf, (ssize_t)n) != ESP_OK) {
-      fclose(f);
-      httpd_resp_send_chunk(req, NULL, 0);
-      return ESP_FAIL;
-    }
-  } while (n == sizeof(buf));
-  fclose(f);
-  httpd_resp_send_chunk(req, NULL, 0);
-  return ESP_OK;
+  httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+  return httpd_resp_send(req, (const char *)data, (ssize_t)len);
 }
 
 /* The settings pages, the log viewer, and the stylesheet and script every
- * page shares. Each is a file in SPIFFS, so it can be replaced on its own
- * over /api/fs/upload. */
+ * page shares, all built into the firmware from data/www. */
 typedef struct {
   const char *uri;
-  const char *path;
+  const char *name;
   const char *type;
 } static_file_t;
 
 static const static_file_t STATIC_FILES[] = {
-    {"/", "/spiffs/www/index.html", "text/html"},
+    {"/", "index.html", "text/html"},
     // Playback and audio settings are on the main page now.
-    {"/config", "/spiffs/www/index.html", "text/html"},
-    {"/network", "/spiffs/www/network.html", "text/html"},
+    {"/config", "index.html", "text/html"},
+    {"/network", "network.html", "text/html"},
     // The speed test is part of the Network page now; keep old links working.
-    {"/speedtest", "/spiffs/www/network.html", "text/html"},
-    {"/logs", "/spiffs/www/logs.html", "text/html"},
-    {"/app.css", "/spiffs/www/app.css", "text/css; charset=utf-8"},
-    {"/shell.js", "/spiffs/www/shell.js", "text/javascript; charset=utf-8"},
+    {"/speedtest", "network.html", "text/html"},
+    {"/logs", "logs.html", "text/html"},
+    {"/app.css", "app.css", "text/css; charset=utf-8"},
+    {"/shell.js", "shell.js", "text/javascript; charset=utf-8"},
 };
 
 static esp_err_t static_file_handler(httpd_req_t *req) {
   const static_file_t *file = req->user_ctx;
-  return serve_spiffs_file(req, file->path, file->type);
+  return serve_www_file(req, file->name, file->type);
 }
 
 // API handlers
@@ -563,120 +477,6 @@ static esp_err_t device_name_handler(httpd_req_t *req) {
   return ESP_OK;
 }
 
-/* Copy a JSON string field into a fixed metadata slot. Absent or non-string
- * fields are left zeroed, which listeners treat as "unchanged". */
-static void metadata_copy_field(const cJSON *json, const char *key, char *dst) {
-  const cJSON *item = cJSON_GetObjectItem(json, key);
-  if (cJSON_IsString(item) && item->valuestring != NULL) {
-    snprintf(dst, METADATA_STRING_MAX, "%s", item->valuestring);
-  }
-}
-
-static uint32_t metadata_uint_field(const cJSON *json, const char *key) {
-  const cJSON *item = cJSON_GetObjectItem(json, key);
-  if (cJSON_IsNumber(item) && item->valuedouble > 0) {
-    return (uint32_t)item->valuedouble;
-  }
-  return 0;
-}
-
-/* Push now-playing info from an external source, e.g. a host-side helper
- * feeding metadata for USB audio, which UAC itself cannot carry. */
-static esp_err_t metadata_post_handler(httpd_req_t *req) {
-  char content[512];
-  int ret = httpd_req_recv(req, content, sizeof(content) - 1);
-  if (ret <= 0) {
-    httpd_resp_send_500(req);
-    return ESP_FAIL;
-  }
-  content[ret] = '\0';
-
-  cJSON *json = cJSON_Parse(content);
-  if (!json) {
-    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
-    return ESP_FAIL;
-  }
-
-  playback_event_data_t data = {0};
-  metadata_copy_field(json, "title", data.metadata.title);
-  metadata_copy_field(json, "artist", data.metadata.artist);
-  metadata_copy_field(json, "album", data.metadata.album);
-  metadata_copy_field(json, "genre", data.metadata.genre);
-  data.metadata.duration_secs = metadata_uint_field(json, "duration");
-  data.metadata.position_secs = metadata_uint_field(json, "position");
-  cJSON_Delete(json);
-
-  // Debug/manual injection: attribute it to whichever input owns the display
-  // so it is not filtered out, or to AirPlay when the device is idle.
-  const playback_source_t active = playback_events_active_source();
-  playback_events_emit(active == PLAYBACK_SOURCE_NONE ? PLAYBACK_SOURCE_AIRPLAY
-                                                      : active,
-                       PLAYBACK_EVENT_METADATA, &data);
-
-  httpd_resp_set_type(req, "application/json");
-  httpd_resp_send(req, "{\"success\":true}", HTTPD_RESP_USE_STRLEN);
-  return ESP_OK;
-}
-
-static esp_err_t led_brightness_get_handler(httpd_req_t *req) {
-  cJSON *json = cJSON_CreateObject();
-  cJSON_AddNumberToObject(json, "brightness", led_get_brightness());
-  cJSON_AddBoolToObject(json, "success", true);
-  char *json_str = cJSON_Print(json);
-  httpd_resp_set_type(req, "application/json");
-  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
-  free(json_str);
-  cJSON_Delete(json);
-  return ESP_OK;
-}
-
-static esp_err_t led_brightness_post_handler(httpd_req_t *req) {
-  char content[64];
-  int ret = httpd_req_recv(req, content, sizeof(content) - 1);
-  if (ret <= 0) {
-    httpd_resp_send_500(req);
-    return ESP_FAIL;
-  }
-  content[ret] = '\0';
-
-  cJSON *json = cJSON_Parse(content);
-  if (!json) {
-    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
-    return ESP_FAIL;
-  }
-
-  cJSON *response = cJSON_CreateObject();
-  cJSON *val = cJSON_GetObjectItem(json, "brightness");
-  if (val && cJSON_IsNumber(val)) {
-    int b = (int)val->valuedouble;
-    if (b < 0) {
-      b = 0;
-    }
-    if (b > 255) {
-      b = 255;
-    }
-    esp_err_t err = led_set_brightness((uint8_t)b);
-    if (err == ESP_OK) {
-      cJSON_AddBoolToObject(response, "success", true);
-    } else {
-      cJSON_AddBoolToObject(response, "success", false);
-      cJSON_AddStringToObject(response, "error", esp_err_to_name(err));
-    }
-  } else {
-    cJSON_AddBoolToObject(response, "success", false);
-    cJSON_AddStringToObject(response, "error",
-                            "Expected {\"brightness\": 0-255}");
-  }
-
-  char *json_str = cJSON_Print(response);
-  httpd_resp_set_type(req, "application/json");
-  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
-  free(json_str);
-  cJSON_Delete(json);
-  cJSON_Delete(response);
-  return ESP_OK;
-}
-
 /* Read a whole request body into a NUL-terminated heap buffer. httpd_req_recv()
  * can return a short read, so keep going until the declared length arrives. */
 static char *recv_body(httpd_req_t *req, size_t max_len) {
@@ -710,8 +510,6 @@ static bool json_int_in_range(const cJSON *v, int lo, int hi) {
 static esp_err_t channel_mode_get_handler(httpd_req_t *req) {
   cJSON *json = cJSON_CreateObject();
   cJSON_AddNumberToObject(json, "mode", audio_output_get_channel_mode());
-  cJSON_AddBoolToObject(json, "locked", audio_output_channel_mode_locked());
-  cJSON_AddBoolToObject(json, "dsp", audio_output_channel_mode_in_dsp());
   cJSON_AddBoolToObject(json, "success", true);
   char *json_str = cJSON_Print(json);
   httpd_resp_set_type(req, "application/json");
@@ -740,10 +538,7 @@ static esp_err_t channel_mode_post_handler(httpd_req_t *req) {
   if (json_int_in_range(val, AUDIO_CHANNEL_STEREO, AUDIO_CHANNEL_MONO)) {
     audio_output_set_channel_mode((audio_channel_mode_t)val->valueint);
     cJSON_AddBoolToObject(response, "success", true);
-    /* Boards with two amplifiers keep stereo whatever was asked for. */
     cJSON_AddNumberToObject(response, "mode", audio_output_get_channel_mode());
-    cJSON_AddBoolToObject(response, "locked",
-                          audio_output_channel_mode_locked());
   } else {
     cJSON_AddBoolToObject(response, "success", false);
     cJSON_AddStringToObject(response, "error", "Expected {\"mode\": 0-3}");
@@ -818,476 +613,6 @@ static esp_err_t volume_post_handler(httpd_req_t *req) {
   return ESP_OK;
 }
 
-#ifdef DAC_HAS_SUB_OFFSET
-static esp_err_t sub_offset_get_handler(httpd_req_t *req) {
-  cJSON *json = cJSON_CreateObject();
-  cJSON_AddNumberToObject(json, "offset", dac_get_sub_offset_db());
-  cJSON_AddNumberToObject(json, "min", DAC_SUB_OFFSET_MIN_DB);
-  cJSON_AddNumberToObject(json, "max", DAC_SUB_OFFSET_MAX_DB);
-  cJSON_AddBoolToObject(json, "available", dac_has_sub());
-  cJSON_AddBoolToObject(json, "success", true);
-  char *json_str = cJSON_Print(json);
-  httpd_resp_set_type(req, "application/json");
-  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
-  free(json_str);
-  cJSON_Delete(json);
-  return ESP_OK;
-}
-
-static esp_err_t sub_offset_post_handler(httpd_req_t *req) {
-  char *content = recv_body(req, 2048);
-  if (!content) {
-    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid body");
-    return ESP_FAIL;
-  }
-
-  cJSON *json = cJSON_Parse(content);
-  free(content);
-  if (!json) {
-    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
-    return ESP_FAIL;
-  }
-
-  cJSON *response = cJSON_CreateObject();
-  cJSON *val = cJSON_GetObjectItem(json, "offset");
-  if (val && cJSON_IsNumber(val)) {
-    float off = (float)val->valuedouble;
-    if (off < DAC_SUB_OFFSET_MIN_DB) {
-      off = DAC_SUB_OFFSET_MIN_DB;
-    }
-    if (off > DAC_SUB_OFFSET_MAX_DB) {
-      off = DAC_SUB_OFFSET_MAX_DB;
-    }
-    dac_set_sub_offset_db(off);
-    if (settings_set_sub_offset(off) == ESP_OK) {
-      cJSON_AddBoolToObject(response, "success", true);
-    } else {
-      cJSON_AddBoolToObject(response, "success", false);
-      cJSON_AddStringToObject(response, "error", "Applied but could not save");
-    }
-  } else {
-    cJSON_AddBoolToObject(response, "success", false);
-    cJSON_AddStringToObject(response, "error", "Expected {\"offset\": dB}");
-  }
-
-  char *json_str = cJSON_Print(response);
-  httpd_resp_set_type(req, "application/json");
-  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
-  free(json_str);
-  cJSON_Delete(json);
-  cJSON_Delete(response);
-  return ESP_OK;
-}
-#endif /* DAC_HAS_SUB_OFFSET */
-
-#ifdef DAC_HAS_CH_TRIM
-static void ch_trim_add_state(cJSON *json) {
-  cJSON *arr = cJSON_AddArrayToObject(json, "channels");
-  for (int ch = 0; ch < TAS57XX_CHANNELS; ch++) {
-    cJSON *o = cJSON_CreateObject();
-    cJSON_AddNumberToObject(o, "trim", dac_tas57xx_get_channel_trim_db(ch));
-    cJSON_AddBoolToObject(o, "mute", dac_tas57xx_get_channel_mute(ch));
-    cJSON_AddItemToArray(arr, o);
-  }
-  cJSON_AddNumberToObject(json, "min", DAC_CH_TRIM_MIN_DB);
-  cJSON_AddNumberToObject(json, "max", DAC_CH_TRIM_MAX_DB);
-}
-
-static esp_err_t ch_trim_get_handler(httpd_req_t *req) {
-  cJSON *json = cJSON_CreateObject();
-  ch_trim_add_state(json);
-  cJSON_AddBoolToObject(json, "success", true);
-  char *json_str = cJSON_Print(json);
-  httpd_resp_set_type(req, "application/json");
-  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
-  free(json_str);
-  cJSON_Delete(json);
-  return ESP_OK;
-}
-
-static esp_err_t ch_trim_post_handler(httpd_req_t *req) {
-  char *content = recv_body(req, 512);
-  if (!content) {
-    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid body");
-    return ESP_FAIL;
-  }
-
-  cJSON *json = cJSON_Parse(content);
-  free(content);
-  cJSON *arr = json ? cJSON_GetObjectItem(json, "channels") : NULL;
-  if (!cJSON_IsArray(arr) || cJSON_GetArraySize(arr) != TAS57XX_CHANNELS) {
-    cJSON_Delete(json);
-    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
-                        "Expected {\"channels\":[{\"trim\":dB,\"mute\":bool},"
-                        "{...}]}");
-    return ESP_FAIL;
-  }
-
-  /* Mute is a listening aid rather than a setting, so only the trims are
-   * written back to NVS. */
-  bool trim_changed = false;
-  for (int ch = 0; ch < TAS57XX_CHANNELS; ch++) {
-    cJSON *o = cJSON_GetArrayItem(arr, ch);
-    cJSON *trim = cJSON_GetObjectItem(o, "trim");
-    cJSON *mute = cJSON_GetObjectItem(o, "mute");
-    if (cJSON_IsNumber(trim)) {
-      dac_tas57xx_set_channel_trim_db(ch, (float)trim->valuedouble);
-      trim_changed = true;
-    }
-    if (cJSON_IsBool(mute)) {
-      dac_tas57xx_set_channel_mute(ch, cJSON_IsTrue(mute));
-    }
-  }
-  cJSON_Delete(json);
-
-  esp_err_t save_err = ESP_OK;
-  if (trim_changed) {
-    float saved[TAS57XX_CHANNELS];
-    for (int ch = 0; ch < TAS57XX_CHANNELS; ch++) {
-      saved[ch] = dac_tas57xx_get_channel_trim_db(ch);
-    }
-    save_err = settings_set_channel_trim(saved);
-  }
-
-  cJSON *response = cJSON_CreateObject();
-  ch_trim_add_state(response);
-  if (save_err == ESP_OK) {
-    cJSON_AddBoolToObject(response, "success", true);
-  } else {
-    cJSON_AddBoolToObject(response, "success", false);
-    cJSON_AddStringToObject(response, "error", "Applied but could not save");
-  }
-  char *json_str = cJSON_Print(response);
-  httpd_resp_set_type(req, "application/json");
-  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
-  free(json_str);
-  cJSON_Delete(response);
-  return ESP_OK;
-}
-#endif /* DAC_HAS_CH_TRIM */
-
-#ifdef CONFIG_DAC_TAS58XX
-/* How the primary amplifier is wired: bridged (PBTL) mono or a stereo pair.
- * Available on every TAS58xx board, single- or dual-DAC alike — a bridged
- * primary drives one speaker from the summed L+R. */
-static esp_err_t pbtl_get_handler(httpd_req_t *req) {
-  cJSON *json = cJSON_CreateObject();
-  cJSON_AddNumberToObject(json, "devices", dac_tas58xx_get_device_count());
-  cJSON_AddBoolToObject(json, "pbtl", dac_tas58xx_get_first_pbtl());
-  cJSON_AddBoolToObject(json, "restart_required",
-                        dac_tas58xx_get_first_pbtl() !=
-                            dac_tas58xx_get_active_first_pbtl());
-  cJSON_AddBoolToObject(json, "forced", dac_tas58xx_is_first_pbtl_forced());
-  cJSON_AddBoolToObject(json, "success", true);
-  char *json_str = cJSON_Print(json);
-  httpd_resp_set_type(req, "application/json");
-  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
-  free(json_str);
-  cJSON_Delete(json);
-  return ESP_OK;
-}
-
-static esp_err_t pbtl_post_handler(httpd_req_t *req) {
-  char *content = recv_body(req, 128);
-  if (!content) {
-    httpd_resp_send_500(req);
-    return ESP_FAIL;
-  }
-
-  cJSON *json = cJSON_Parse(content);
-  free(content);
-  if (!json) {
-    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
-    return ESP_FAIL;
-  }
-
-  cJSON *response = cJSON_CreateObject();
-
-  if (dac_tas58xx_is_first_pbtl_forced()) {
-    /* PBTL mode is forced by configuration - reject any changes */
-    cJSON_AddBoolToObject(response, "success", false);
-    cJSON_AddStringToObject(
-        response, "error",
-        "PBTL mode is forced by configuration and cannot be changed");
-    cJSON_AddBoolToObject(response, "restart_required", false);
-  } else {
-    cJSON *val = cJSON_GetObjectItem(json, "pbtl");
-    if (!val || !cJSON_IsBool(val)) {
-      cJSON_AddBoolToObject(response, "success", false);
-      cJSON_AddStringToObject(response, "error", "Expected {\"pbtl\": bool}");
-    } else {
-      const bool pbtl = cJSON_IsTrue(val);
-      dac_tas58xx_set_first_pbtl(pbtl);
-      settings_set_first_pbtl(pbtl);
-      cJSON_AddBoolToObject(response, "success", true);
-      /* PBTL is a control-port setting that can only be changed while the
-       * output stage is idle, so the change lands on the next boot. */
-      cJSON_AddBoolToObject(response, "restart_required", true);
-    }
-  }
-
-  char *json_str = cJSON_Print(response);
-  httpd_resp_set_type(req, "application/json");
-  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
-  free(json_str);
-  cJSON_Delete(json);
-  cJSON_Delete(response);
-  return ESP_OK;
-}
-
-/* How the second amplifier on a dual-DAC board is wired: bridged (PBTL) mono
- * or a stereo pair. Any crossover between the two is a matter for the biquad
- * chains, so this is the whole of the dual-DAC configuration. */
-static esp_err_t dual_mode_get_handler(httpd_req_t *req) {
-  cJSON *json = cJSON_CreateObject();
-  cJSON_AddNumberToObject(json, "devices", dac_tas58xx_get_device_count());
-  cJSON_AddBoolToObject(json, "pbtl", dac_tas58xx_get_second_pbtl());
-  cJSON_AddBoolToObject(json, "restart_required",
-                        dac_tas58xx_get_second_pbtl() !=
-                            dac_tas58xx_get_active_second_pbtl());
-  cJSON_AddBoolToObject(json, "success", true);
-  char *json_str = cJSON_Print(json);
-  httpd_resp_set_type(req, "application/json");
-  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
-  free(json_str);
-  cJSON_Delete(json);
-  return ESP_OK;
-}
-
-static esp_err_t dual_mode_post_handler(httpd_req_t *req) {
-  char *content = recv_body(req, 128);
-  if (!content) {
-    httpd_resp_send_500(req);
-    return ESP_FAIL;
-  }
-
-  cJSON *json = cJSON_Parse(content);
-  free(content);
-  if (!json) {
-    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
-    return ESP_FAIL;
-  }
-
-  cJSON *response = cJSON_CreateObject();
-  cJSON *val = cJSON_GetObjectItem(json, "pbtl");
-  if (!val || !cJSON_IsBool(val)) {
-    cJSON_AddBoolToObject(response, "success", false);
-    cJSON_AddStringToObject(response, "error", "Expected {\"pbtl\": bool}");
-  } else {
-    const bool pbtl = cJSON_IsTrue(val);
-    dac_tas58xx_set_second_pbtl(pbtl);
-    settings_set_second_pbtl(pbtl);
-    cJSON_AddBoolToObject(response, "success", true);
-    /* PBTL is a control-port setting that can only be changed while the
-     * output stage is idle, so the change lands on the next boot. */
-    cJSON_AddBoolToObject(response, "restart_required", true);
-  }
-
-  char *json_str = cJSON_Print(response);
-  httpd_resp_set_type(req, "application/json");
-  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
-  free(json_str);
-  cJSON_Delete(json);
-  cJSON_Delete(response);
-  return ESP_OK;
-}
-
-/* The two gains. The digital gain, set by hand, is the level AirPlay's full
- * volume maps to. The analog gain matches the supply where the board can read
- * it ("analog_auto"), so the one that matches each fixed USB-PD voltage
- * comes along. */
-static esp_err_t send_digital_gain(httpd_req_t *req) {
-  static const int volts[] = {5, 9, 12, 15, 20};
-  const int supply_mv = dac_tas58xx_get_supply_mv();
-  cJSON *json = cJSON_CreateObject();
-  cJSON_AddBoolToObject(json, "success", true);
-  cJSON_AddNumberToObject(json, "db", dac_tas58xx_get_full_volume_db());
-  cJSON_AddNumberToObject(json, "min_db", TAS58XX_FULL_VOLUME_MIN_DB);
-  cJSON_AddNumberToObject(json, "analog_db", dac_tas58xx_get_analog_gain_db());
-  cJSON_AddNumberToObject(json, "analog_min_db", TAS58XX_ANALOG_GAIN_MIN_DB);
-  cJSON_AddBoolToObject(json, "analog_auto", dac_tas58xx_get_analog_auto());
-  cJSON_AddNumberToObject(json, "supply_mv", supply_mv);
-  if (supply_mv > 0) {
-    cJSON_AddNumberToObject(json, "clean_db", dac_tas58xx_clean_db(supply_mv));
-  }
-  cJSON *rec = cJSON_AddArrayToObject(json, "recommended");
-  for (size_t i = 0; i < sizeof volts / sizeof volts[0]; i++) {
-    cJSON *r = cJSON_CreateObject();
-    cJSON_AddNumberToObject(r, "volts", volts[i]);
-    cJSON_AddNumberToObject(r, "db", dac_tas58xx_clean_db(volts[i] * 1000));
-    cJSON_AddItemToArray(rec, r);
-  }
-  char *json_str = cJSON_Print(json);
-  httpd_resp_set_type(req, "application/json");
-  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
-  free(json_str);
-  cJSON_Delete(json);
-  return ESP_OK;
-}
-
-static esp_err_t digital_gain_get_handler(httpd_req_t *req) {
-  return send_digital_gain(req);
-}
-
-/* {"db": -11} sets the digital gain. {"analog_db": -11} sets the analog gain
- * by hand; {"analog_auto": true} has it match the supply, and
- * {"analog_auto": false} keeps the one it has reached. */
-static esp_err_t digital_gain_post_handler(httpd_req_t *req) {
-  char *content = recv_body(req, 64);
-  if (!content) {
-    httpd_resp_send_500(req);
-    return ESP_FAIL;
-  }
-  cJSON *json = cJSON_Parse(content);
-  free(content);
-  const cJSON *db = json ? cJSON_GetObjectItem(json, "db") : NULL;
-  const cJSON *analog = json ? cJSON_GetObjectItem(json, "analog_db") : NULL;
-  const cJSON *automatic =
-      json ? cJSON_GetObjectItem(json, "analog_auto") : NULL;
-  if (cJSON_IsBool(automatic)) {
-    const bool on = cJSON_IsTrue(automatic);
-    cJSON_Delete(json);
-    if (on) {
-      dac_tas58xx_set_analog_auto(true);
-    } else {
-      dac_tas58xx_set_analog_gain_db(dac_tas58xx_get_analog_gain_db());
-      settings_set_analog_gain_db(dac_tas58xx_get_analog_gain_db());
-    }
-    settings_set_analog_auto(on);
-    return send_digital_gain(req);
-  }
-  if (cJSON_IsNumber(analog)) {
-    const double analog_db = analog->valuedouble;
-    cJSON_Delete(json);
-    if (analog_db > 0.0 || analog_db < TAS58XX_ANALOG_GAIN_MIN_DB) {
-      httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
-                          "Expected {\"analog_db\": -15.5..0}");
-      return ESP_FAIL;
-    }
-    dac_tas58xx_set_analog_gain_db((float)analog_db);
-    settings_set_analog_gain_db(dac_tas58xx_get_analog_gain_db());
-    settings_set_analog_auto(false);
-    return send_digital_gain(req);
-  }
-  if (db == NULL || !cJSON_IsNumber(db) || db->valuedouble > 0.0 ||
-      db->valuedouble < TAS58XX_FULL_VOLUME_MIN_DB) {
-    cJSON_Delete(json);
-    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
-                        "Expected {\"db\": -30..0}, {\"analog_db\": "
-                        "-15.5..0} or {\"analog_auto\": bool}");
-    return ESP_FAIL;
-  }
-  const float gain_db = (float)db->valuedouble;
-  cJSON_Delete(json);
-
-  dac_tas58xx_set_full_volume_db(gain_db);
-  settings_set_full_volume_db(dac_tas58xx_get_full_volume_db());
-  return send_digital_gain(req);
-}
-#endif /* CONFIG_DAC_TAS58XX */
-
-#ifdef CONFIG_HUSB238A
-/* The USB-PD trigger: what the charger offers, what it agreed to, and the
- * voltage the board asks it for on every boot. */
-static esp_err_t send_usb_pd(httpd_req_t *req) {
-  husb238a_status_t status;
-  const esp_err_t err = husb238a_get_status(&status);
-
-  cJSON *json = cJSON_CreateObject();
-  cJSON_AddBoolToObject(json, "success", err == ESP_OK);
-  if (err != ESP_OK) {
-    cJSON_AddStringToObject(json, "error", esp_err_to_name(err));
-  }
-  cJSON_AddBoolToObject(json, "attached", status.attached);
-  cJSON_AddBoolToObject(json, "pd", status.pd);
-  cJSON_AddBoolToObject(json, "auto", settings_get_usb_pd_auto());
-  cJSON_AddNumberToObject(json, "volts", status.requested_volts);
-  cJSON_AddNumberToObject(json, "max_volts", status.max_volts);
-  cJSON_AddNumberToObject(json, "supply_mv", status.supply_mv);
-  cJSON *choices = cJSON_AddArrayToObject(json, "choices");
-  cJSON *offers = cJSON_AddArrayToObject(json, "offers");
-  for (int i = 0; i < HUSB238A_FIXED_PDOS; i++) {
-    const int volts = husb238a_fixed_volts[i];
-    if (volts <= status.max_volts) {
-      cJSON_AddItemToArray(choices, cJSON_CreateNumber(volts));
-    }
-    if (status.offer_ma[i] > 0) {
-      cJSON *offer = cJSON_CreateObject();
-      cJSON_AddNumberToObject(offer, "volts", volts);
-      cJSON_AddNumberToObject(offer, "ma", status.offer_ma[i]);
-      cJSON_AddItemToArray(offers, offer);
-    }
-  }
-
-  char *json_str = cJSON_Print(json);
-  httpd_resp_set_type(req, "application/json");
-  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
-  free(json_str);
-  cJSON_Delete(json);
-  return ESP_OK;
-}
-
-static esp_err_t usb_pd_get_handler(httpd_req_t *req) {
-  return send_usb_pd(req);
-}
-
-/* Asking the charger for another voltage takes it a second or two, and the
- * reply waits for it, so it reports the supply that resulted. {"volts": 12}
- * sets one by hand; {"auto": true} asks for the highest the charger offers,
- * now and on every boot; {"auto": false} keeps the one it is running at. */
-static esp_err_t usb_pd_post_handler(httpd_req_t *req) {
-  char *content = recv_body(req, 64);
-  if (!content) {
-    httpd_resp_send_500(req);
-    return ESP_FAIL;
-  }
-  cJSON *json = cJSON_Parse(content);
-  free(content);
-  const cJSON *val = json ? cJSON_GetObjectItem(json, "volts") : NULL;
-  const cJSON *automatic = json ? cJSON_GetObjectItem(json, "auto") : NULL;
-  if (cJSON_IsBool(automatic)) {
-    const bool on = cJSON_IsTrue(automatic);
-    cJSON_Delete(json);
-    husb238a_status_t status;
-    if (!husb238a_present() || husb238a_get_status(&status) != ESP_OK) {
-      httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
-                          "This board has no USB-PD trigger");
-      return ESP_FAIL;
-    }
-    if (on) {
-      husb238a_request(status.max_volts);
-    } else {
-      settings_set_usb_pd_volts(status.supply_mv > 0 ? status.supply_mv / 1000
-                                                     : status.requested_volts);
-    }
-    settings_set_usb_pd_auto(on);
-    return send_usb_pd(req);
-  }
-  if (val == NULL || !cJSON_IsNumber(val)) {
-    cJSON_Delete(json);
-    httpd_resp_send_err(
-        req, HTTPD_400_BAD_REQUEST,
-        "Expected {\"volts\": 5, 9, 12, 15 or 20} or {\"auto\": bool}");
-    return ESP_FAIL;
-  }
-  const int volts = val->valueint;
-  cJSON_Delete(json);
-
-  const esp_err_t err = husb238a_request(volts);
-  if (err == ESP_ERR_INVALID_ARG || err == ESP_ERR_INVALID_STATE) {
-    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
-                        err == ESP_ERR_INVALID_ARG
-                            ? "Not a voltage this board can ask for"
-                            : "This board has no USB-PD trigger");
-    return ESP_FAIL;
-  }
-  /* Kept even if this charger cannot give it, for one that can. */
-  settings_set_usb_pd_volts(volts);
-  settings_set_usb_pd_auto(false);
-  return send_usb_pd(req);
-}
-#endif /* CONFIG_HUSB238A */
-
 static esp_err_t airplay_mode_get_handler(httpd_req_t *req) {
   cJSON *json = cJSON_CreateObject();
   cJSON_AddBoolToObject(json, "v1", settings_airplay_v1_configured());
@@ -1345,39 +670,6 @@ static esp_err_t airplay_mode_post_handler(httpd_req_t *req) {
   return ESP_OK;
 }
 
-static esp_err_t ota_update_handler(httpd_req_t *req) {
-  if (req->content_len == 0) {
-    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "No firmware uploaded");
-    return ESP_FAIL;
-  }
-
-  if (!ota_supported()) {
-    httpd_resp_set_status(req, "501 Not Implemented");
-    httpd_resp_sendstr(req, "This board has no second firmware slot. Install "
-                            "new firmware through its recovery mode.\n");
-    return ESP_FAIL;
-  }
-
-  // Stop AirPlay to free resources during OTA
-  ESP_LOGI(TAG, "Stopping AirPlay for OTA update");
-  rtsp_server_stop();
-
-  esp_err_t err = ota_start_from_http(req);
-
-  if (err != ESP_OK) {
-    httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
-                        esp_err_to_name(err));
-    return ESP_FAIL;
-  }
-
-  // Send response before restarting
-  httpd_resp_sendstr(req, "Firmware update complete, rebooting now!\n");
-  vTaskDelay(pdMS_TO_TICKS(500));
-  esp_restart();
-
-  return ESP_OK;
-}
-
 static const char *reset_reason_str(esp_reset_reason_t r) {
   switch (r) {
   case ESP_RST_POWERON:
@@ -1430,15 +722,15 @@ static esp_err_t system_info_handler(httpd_req_t *req) {
   cJSON_AddStringToObject(info, "device_name", device_name);
   cJSON_AddBoolToObject(info, "wifi_connected", wifi_connected);
   cJSON_AddBoolToObject(info, "eth_connected", eth_connected);
-#if defined(CONFIG_ETH_W5500_ENABLED) || defined(CONFIG_ETH_USE_OPENETH)
+#ifdef CONFIG_ETH_USE_OPENETH
   cJSON_AddBoolToObject(info, "eth_supported", true);
 #else
   cJSON_AddBoolToObject(info, "eth_supported", false);
 #endif
   cJSON_AddNumberToObject(info, "free_heap", esp_get_free_heap_size());
   /* free_heap counts PSRAM too, so it says nothing about the internal RAM
-   * that tasks, DMA and the USB stack need. The minimum is the low-water mark
-   * since boot, which is what shows whether a board has headroom. */
+   * that tasks, DMA and the Bluetooth stack need. The minimum is the low-water
+   * mark since boot, which is what shows whether a board has headroom. */
   cJSON_AddNumberToObject(info, "internal_free",
                           heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
   cJSON_AddNumberToObject(info, "internal_min_free",
@@ -1506,40 +798,11 @@ static esp_err_t system_info_handler(httpd_req_t *req) {
   }
   const esp_app_desc_t *app_desc = esp_app_get_description();
   cJSON_AddStringToObject(info, "firmware_version", app_desc->version);
-  cJSON_AddBoolToObject(info, "ota", ota_supported());
   cJSON_AddStringToObject(info, "reset_reason",
                           reset_reason_str(esp_reset_reason()));
   const int64_t uptime_s = esp_timer_get_time() / 1000000;
   cJSON_AddNumberToObject(info, "uptime_s", (double)uptime_s);
-#ifdef HAS_BQ_API
   cJSON_AddBoolToObject(info, "eq_supported", true);
-#else
-  cJSON_AddBoolToObject(info, "eq_supported", false);
-#endif
-#ifdef DAC_HAS_SUB_OFFSET
-  cJSON_AddBoolToObject(info, "sub_supported", dac_has_sub());
-#else
-  cJSON_AddBoolToObject(info, "sub_supported", false);
-#endif
-#ifdef CONFIG_DAC_TAS58XX
-  cJSON_AddBoolToObject(info, "dual_supported", true);
-  /* As a USB-PD trigger agreed it or a TAS5825M measures it; 0 if unknown. */
-  cJSON_AddNumberToObject(info, "supply_mv", dac_tas58xx_get_supply_mv());
-#else
-  cJSON_AddBoolToObject(info, "dual_supported", false);
-#endif
-#ifdef CONFIG_HUSB238A
-  cJSON_AddBoolToObject(info, "usb_pd_supported", husb238a_present());
-#else
-  cJSON_AddBoolToObject(info, "usb_pd_supported", false);
-#endif
-#ifdef CONFIG_DAC_TAS57XX
-  cJSON_AddBoolToObject(info, "hf1_supported", dac_tas57xx_hf1_available());
-  cJSON_AddBoolToObject(info, "hf3_supported", dac_tas57xx_hf3_available());
-#else
-  cJSON_AddBoolToObject(info, "hf1_supported", false);
-  cJSON_AddBoolToObject(info, "hf3_supported", false);
-#endif
 #ifdef CONFIG_SENDSPIN_ENABLE
   cJSON_AddBoolToObject(info, "sendspin_supported", true);
   cJSON_AddBoolToObject(info, "sendspin_enabled",
@@ -1556,11 +819,6 @@ static esp_err_t system_info_handler(httpd_req_t *req) {
   cJSON_AddNumberToObject(info, "sendspin_paired", sendspin_paired_count());
 #else
   cJSON_AddBoolToObject(info, "sendspin_supported", false);
-#endif
-#ifdef CONFIG_AURACAST_SINK
-  cJSON_AddBoolToObject(info, "auracast_supported", true);
-#else
-  cJSON_AddBoolToObject(info, "auracast_supported", false);
 #endif
 
   cJSON_AddItemToObject(json, "info", info);
@@ -1585,12 +843,8 @@ static const char *source_name(playback_source_t source) {
     return "airplay";
   case PLAYBACK_SOURCE_BLUETOOTH:
     return "bluetooth";
-  case PLAYBACK_SOURCE_USB:
-    return "usb";
   case PLAYBACK_SOURCE_SENDSPIN:
     return "sendspin";
-  case PLAYBACK_SOURCE_AURACAST:
-    return "auracast";
   default:
     return "";
   }
@@ -1663,16 +917,6 @@ static esp_err_t status_handler(httpd_req_t *req) {
     cJSON_AddItemToArray(restart, cJSON_CreateString("Sendspin"));
   }
 #endif
-#ifdef CONFIG_DAC_TAS58XX
-  if (dac_tas58xx_get_first_pbtl() != dac_tas58xx_get_active_first_pbtl()) {
-    cJSON_AddItemToArray(restart, cJSON_CreateString("Amplifier wiring"));
-  }
-  if (dac_tas58xx_get_device_count() > 1 &&
-      dac_tas58xx_get_second_pbtl() != dac_tas58xx_get_active_second_pbtl()) {
-    cJSON_AddItemToArray(restart,
-                         cJSON_CreateString("Second amplifier wiring"));
-  }
-#endif
   cJSON_AddBoolToObject(json, "success", true);
 
   char *json_str = cJSON_PrintUnformatted(json);
@@ -1700,210 +944,6 @@ static esp_err_t system_restart_handler(httpd_req_t *req) {
 
   return ESP_OK;
 }
-
-#ifdef CONFIG_AURACAST_SINK
-// Auracast receiver: what it plays and how well, for the web UI and tests.
-static void add_auracast_status(cJSON *json) {
-  auracast_sink_status_t st;
-  auracast_sink_status(&st);
-  const bis_sink_status_t *k = &st.sink;
-  cJSON_AddBoolToObject(json, "enabled", st.enabled);
-  cJSON_AddBoolToObject(json, "playing", st.playing);
-  cJSON_AddNumberToObject(json, "blocked", st.blocked);
-  cJSON_AddNumberToObject(json, "target", st.target);
-  cJSON_AddBoolToObject(json, "has_code", auracast_sink_has_code());
-  cJSON_AddBoolToObject(json, "need_code", st.sink.need_code);
-  cJSON_AddBoolToObject(json, "bad_code", st.sink.bad_code);
-  cJSON_AddStringToObject(json, "state", bis_sink_state_name(k->state));
-  cJSON *src = cJSON_AddObjectToObject(json, "source");
-  cJSON_AddStringToObject(src, "name", k->source.name);
-  cJSON_AddNumberToObject(src, "broadcast_id", k->source.broadcast_id);
-  cJSON_AddNumberToObject(src, "rssi", k->source.rssi);
-  if (k->have_biginfo) {
-    cJSON *b = cJSON_AddObjectToObject(json, "big");
-    cJSON_AddNumberToObject(b, "num_bis", k->biginfo.num_bis);
-    cJSON_AddNumberToObject(b, "iso_interval_us",
-                            k->biginfo.iso_interval * 1250);
-    cJSON_AddNumberToObject(b, "nse", k->biginfo.nse);
-    cJSON_AddNumberToObject(b, "bn", k->biginfo.bn);
-    cJSON_AddNumberToObject(b, "irc", k->biginfo.irc);
-    cJSON_AddNumberToObject(b, "max_pdu", k->biginfo.max_pdu);
-    cJSON_AddBoolToObject(b, "encrypted", k->biginfo.encrypted);
-    cJSON_AddBoolToObject(b, "framed", k->biginfo.framed);
-  }
-  if (k->base.num_bis) {
-    const base_bis_t *b = &k->base.bis[0];
-    cJSON *a = cJSON_AddObjectToObject(json, "audio");
-    cJSON_AddNumberToObject(a, "sample_rate", b->sample_rate);
-    cJSON_AddNumberToObject(a, "frame_us", b->frame_us);
-    cJSON_AddNumberToObject(a, "octets", b->octets);
-    cJSON_AddNumberToObject(a, "bis_received", k->num_bis);
-    cJSON_AddNumberToObject(a, "presentation_delay_us",
-                            k->base.presentation_delay_us);
-  }
-  cJSON *n = cJSON_AddObjectToObject(json, "stats");
-  cJSON_AddNumberToObject(n, "sdus", k->sdus);
-  cJSON_AddNumberToObject(n, "concealed", k->lost);
-  cJSON_AddNumberToObject(n, "empty_pdus", k->empty);
-  cJSON_AddNumberToObject(n, "late_sdus", k->late);
-  cJSON_AddNumberToObject(n, "restarts", k->restarts);
-  cJSON_AddNumberToObject(n, "resyncs", k->resyncs);
-  cJSON_AddNumberToObject(n, "mic_failures", k->mic_failures);
-  cJSON_AddNumberToObject(n, "last_header", k->last_hdr);
-  cJSON *tr = cJSON_AddArrayToObject(n, "trace");
-  for (uint32_t i = k->trace_n > 16 ? k->trace_n - 16 : 0; i < k->trace_n;
-       i++) {
-    char t[48];
-    snprintf(t, sizeof(t), "%u:%lu:%02x/%u:%ld", k->trace[i % 16].slot,
-             (unsigned long)k->trace[i % 16].payload, k->trace[i % 16].hdr,
-             k->trace[i % 16].len, (long)k->trace[i % 16].lost);
-    cJSON_AddItemToArray(tr, cJSON_CreateString(t));
-  }
-  cJSON *lp = cJSON_AddArrayToObject(n, "last_payload");
-  cJSON *ls = cJSON_AddArrayToObject(n, "last_sdu");
-  for (int i = 0; i < k->num_bis; i++) {
-    cJSON_AddItemToArray(lp, cJSON_CreateNumber(k->last_payload[i]));
-    cJSON_AddItemToArray(ls, cJSON_CreateNumber((double)k->last_sdu[i]));
-  }
-  cJSON_AddNumberToObject(n, "decode_us_avg", k->decode_us_avg);
-  cJSON_AddNumberToObject(n, "decode_us_max", k->decode_us_max);
-  cJSON_AddNumberToObject(n, "buffered_ms", st.buffered_ms);
-  cJSON_AddNumberToObject(n, "underruns", st.underruns);
-  cJSON_AddNumberToObject(n, "drift_drops", st.drift_drops);
-  cJSON_AddNumberToObject(n, "drift_repeats", st.drift_repeats);
-  cJSON_AddNumberToObject(n, "skips", st.skips);
-  cJSON_AddNumberToObject(n, "rms", st.rms);
-  cJSON_AddNumberToObject(n, "freq_hz", st.freq_hz);
-  cJSON_AddNumberToObject(n, "rms_r", st.rms_r);
-  cJSON_AddNumberToObject(n, "freq_r_hz", st.freq_r_hz);
-  cJSON_AddNumberToObject(n, "pdu_overflow", k->ctrl.overflow);
-  cJSON_AddBoolToObject(n, "coex_dynamic_pti", k->ctrl.coex_dynamic_pti);
-  cJSON_AddNumberToObject(n, "hci_dropped", k->hci_dropped);
-  cJSON_AddNumberToObject(n, "hci_timeouts", k->hci_timeouts);
-  cJSON_AddNumberToObject(n, "hci_queued", k->hci_queued);
-  cJSON_AddNumberToObject(n, "controller_resets", k->controller_resets);
-  cJSON_AddNumberToObject(n, "busy_acts", k->ctrl.busy_acts);
-  cJSON_AddNumberToObject(n, "big_jumps", k->ctrl.big_jumps);
-  cJSON_AddNumberToObject(n, "dram_free",
-                          heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
-  cJSON_AddNumberToObject(n, "dram_min",
-                          heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
-  cJSON *subs = cJSON_AddArrayToObject(n, "subevents");
-  for (int i = 0; i < k->ctrl.num_subs; i++) {
-    const bis_sub_stats_t *u = &k->ctrl.sub[i];
-    cJSON *o = cJSON_CreateObject();
-    cJSON_AddNumberToObject(o, "bis", u->bis);
-    cJSON_AddNumberToObject(o, "subevent", u->subevent);
-    cJSON_AddBoolToObject(o, "active", u->active);
-    cJSON_AddNumberToObject(o, "good", u->good);
-    cJSON_AddNumberToObject(o, "bad", u->bad);
-    cJSON_AddNumberToObject(o, "timeouts", u->timeouts);
-    cJSON_AddNumberToObject(o, "dups", u->dups);
-    cJSON_AddNumberToObject(o, "preempted", u->preempted);
-    cJSON_AddNumberToObject(o, "late_max_us", u->late_max_us);
-    cJSON_AddItemToArray(subs, o);
-  }
-}
-
-static esp_err_t send_json(httpd_req_t *req, cJSON *json) {
-  char *json_str = cJSON_PrintUnformatted(json);
-  httpd_resp_set_type(req, "application/json");
-  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
-  free(json_str);
-  cJSON_Delete(json);
-  return ESP_OK;
-}
-
-static esp_err_t auracast_get_handler(httpd_req_t *req) {
-  cJSON *json = cJSON_CreateObject();
-  add_auracast_status(json);
-  cJSON_AddBoolToObject(json, "success", true);
-  return send_json(req, json);
-}
-
-// {"enabled": bool, "target": broadcast_id or -1, "code": "text" or ""};
-// any subset.
-static esp_err_t auracast_post_handler(httpd_req_t *req) {
-  char *content = recv_body(req, 256);
-  if (!content) {
-    httpd_resp_send_500(req);
-    return ESP_FAIL;
-  }
-  cJSON *json = cJSON_Parse(content);
-  free(content);
-  if (!json) {
-    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
-    return ESP_FAIL;
-  }
-  esp_err_t err = ESP_OK;
-  const char *error = NULL;
-  cJSON *v = cJSON_GetObjectItem(json, "target");
-  if (v && cJSON_IsNumber(v)) {
-    err = auracast_sink_set_target((int32_t)v->valuedouble);
-  }
-  v = cJSON_GetObjectItem(json, "code");
-  if (err == ESP_OK && v && cJSON_IsString(v)) {
-    size_t len = strlen(v->valuestring);
-    if (len > 16) {
-      error = "Broadcast_Code is at most 16 bytes";
-    } else {
-      err = auracast_sink_set_code((const uint8_t *)v->valuestring, len);
-    }
-  }
-  cJSON *c = cJSON_GetObjectItem(json, "copies");
-  cJSON *k = cJSON_GetObjectItem(json, "pa_skip");
-  if (cJSON_IsNumber(c) || cJSON_IsNumber(k)) {
-    // Experiment knobs, not saved; they apply at the next start.
-    bis_sink_set_tuning(cJSON_IsNumber(c) ? (uint8_t)c->valuedouble : 0,
-                        cJSON_IsNumber(k) ? (uint16_t)k->valuedouble : 0);
-  }
-  v = cJSON_GetObjectItem(json, "repeats_high");
-  if (cJSON_IsBool(v)) {
-    bis_ctrl_set_repeats_high(cJSON_IsTrue(v));
-  }
-  v = cJSON_GetObjectItem(json, "enabled");
-  if (err == ESP_OK && !error && v && cJSON_IsBool(v)) {
-    err = auracast_sink_set_enabled(cJSON_IsTrue(v));
-  }
-  cJSON_Delete(json);
-  cJSON *response = cJSON_CreateObject();
-  if (!error && err != ESP_OK) {
-    error = esp_err_to_name(err);
-  }
-  cJSON_AddBoolToObject(response, "success", error == NULL);
-  if (error) {
-    cJSON_AddStringToObject(response, "error", error);
-  }
-  add_auracast_status(response);
-  return send_json(req, response);
-}
-
-// Broadcasts seen lately. Scans first (a few seconds) if nothing plays.
-static esp_err_t auracast_sources_handler(httpd_req_t *req) {
-  if (!auracast_sink_playing()) {
-    auracast_sink_scan();
-    vTaskDelay(pdMS_TO_TICKS(3000));
-  }
-  bis_sink_source_t src[16];
-  int n = bis_sink_sources(src, 16);
-  cJSON *json = cJSON_CreateObject();
-  cJSON *arr = cJSON_AddArrayToObject(json, "sources");
-  for (int i = 0; i < n; i++) {
-    cJSON *o = cJSON_CreateObject();
-    cJSON_AddStringToObject(o, "name", src[i].name);
-    cJSON_AddNumberToObject(o, "broadcast_id", src[i].broadcast_id);
-    cJSON_AddNumberToObject(o, "rssi", src[i].rssi);
-    char addr[18];
-    snprintf(addr, sizeof(addr), "%02x:%02x:%02x:%02x:%02x:%02x",
-             src[i].addr[5], src[i].addr[4], src[i].addr[3], src[i].addr[2],
-             src[i].addr[1], src[i].addr[0]);
-    cJSON_AddStringToObject(o, "address", addr);
-    cJSON_AddItemToArray(arr, o);
-  }
-  cJSON_AddBoolToObject(json, "success", true);
-  return send_json(req, json);
-}
-#endif
 
 #ifdef CONFIG_SENDSPIN_ENABLE
 static esp_err_t sendspin_mode_get_handler(httpd_req_t *req) {
@@ -2047,894 +1087,13 @@ static esp_err_t sendspin_reset_identity_handler(httpd_req_t *req) {
 #endif
 
 /* ================================================================== */
-/*  SPIFFS File Management API                                         */
+/*  Biquad chains  (the software EQ)                                   */
 /* ================================================================== */
-
-// Allowed path prefixes for file upload (prevent writes outside SPIFFS)
-static const char *ALLOWED_PREFIXES[] = {"/spiffs/"};
-
-static bool is_path_allowed(const char *path) {
-  for (int i = 0; i < sizeof(ALLOWED_PREFIXES) / sizeof(ALLOWED_PREFIXES[0]);
-       i++) {
-    if (strncmp(path, ALLOWED_PREFIXES[i], strlen(ALLOWED_PREFIXES[i])) == 0) {
-      // Reject path traversal
-      if (strstr(path, "..") != NULL) {
-        return false;
-      }
-      return true;
-    }
-  }
-  return false;
-}
-
-static esp_err_t fs_upload_handler(httpd_req_t *req) {
-  // Get target path from query string
-  char query[128] = {0};
-  char path[64] = {0};
-
-  if (httpd_req_get_url_query_str(req, query, sizeof(query)) != ESP_OK ||
-      httpd_query_key_value(query, "path", path, sizeof(path)) != ESP_OK) {
-    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
-                        "Missing 'path' query parameter");
-    return ESP_FAIL;
-  }
-
-  if (!is_path_allowed(path)) {
-    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Path not allowed");
-    return ESP_FAIL;
-  }
-
-  /* The body is streamed to the file a chunk at a time and never held whole,
-   * so this is only here to keep a runaway request from filling the 1.9MB
-   * SPIFFS. It has to clear the largest asset we upload, which is the display
-   * background at ~110KB. */
-  if (req->content_len == 0 || req->content_len > (size_t)(256 * 1024)) {
-    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
-                        "Body required (max 256KB)");
-    return ESP_FAIL;
-  }
-
-  FILE *f = fopen(path, "wb");
-  if (!f) {
-    ESP_LOGE(TAG, "Failed to create %s", path);
-    httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
-                        "Failed to create file");
-    return ESP_FAIL;
-  }
-
-  char buf[SPIFFS_CHUNK_SIZE];
-  size_t remaining = req->content_len;
-  while (remaining > 0) {
-    size_t to_read = remaining < sizeof(buf) ? remaining : sizeof(buf);
-    int received = httpd_req_recv(req, buf, to_read);
-    if (received <= 0) {
-      fclose(f);
-      remove(path);
-      httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
-                          "Receive failed");
-      return ESP_FAIL;
-    }
-    fwrite(buf, 1, (size_t)received, f);
-    remaining -= (size_t)received;
-  }
-  fclose(f);
-
-  ESP_LOGI(TAG, "Uploaded %u bytes to %s", (unsigned)req->content_len, path);
-
-  cJSON *json = cJSON_CreateObject();
-  cJSON_AddBoolToObject(json, "success", true);
-  cJSON_AddNumberToObject(json, "size", (double)req->content_len);
-  cJSON_AddStringToObject(json, "path", path);
-  char *json_str = cJSON_Print(json);
-  httpd_resp_set_type(req, "application/json");
-  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
-  free(json_str);
-  cJSON_Delete(json);
-  return ESP_OK;
-}
-
-static esp_err_t fs_delete_handler(httpd_req_t *req) {
-  char query[128] = {0};
-  char path[64] = {0};
-
-  if (httpd_req_get_url_query_str(req, query, sizeof(query)) != ESP_OK ||
-      httpd_query_key_value(query, "path", path, sizeof(path)) != ESP_OK) {
-    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
-                        "Missing 'path' query parameter");
-    return ESP_FAIL;
-  }
-
-  if (!is_path_allowed(path)) {
-    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Path not allowed");
-    return ESP_FAIL;
-  }
-
-  cJSON *json = cJSON_CreateObject();
-  if (remove(path) == 0) {
-    ESP_LOGI(TAG, "Deleted %s", path);
-    cJSON_AddBoolToObject(json, "success", true);
-  } else {
-    cJSON_AddBoolToObject(json, "success", false);
-    cJSON_AddStringToObject(json, "error", "File not found");
-  }
-  char *json_str = cJSON_Print(json);
-  httpd_resp_set_type(req, "application/json");
-  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
-  free(json_str);
-  cJSON_Delete(json);
-  return ESP_OK;
-}
-
-/* Pulling a file back off the device is the only way to take an exact copy of
- * a tuned hybrid flow, whose committed coefficients live nowhere else. */
-static esp_err_t fs_download_handler(httpd_req_t *req) {
-  char query[128] = {0};
-  char path[64] = {0};
-
-  if (httpd_req_get_url_query_str(req, query, sizeof(query)) != ESP_OK ||
-      httpd_query_key_value(query, "path", path, sizeof(path)) != ESP_OK) {
-    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
-                        "Missing 'path' query parameter");
-    return ESP_FAIL;
-  }
-
-  if (!is_path_allowed(path)) {
-    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Path not allowed");
-    return ESP_FAIL;
-  }
-
-  FILE *f = fopen(path, "rb");
-  if (!f) {
-    httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "File not found");
-    return ESP_FAIL;
-  }
-
-  httpd_resp_set_type(req, "application/octet-stream");
-  char buf[SPIFFS_CHUNK_SIZE];
-  size_t n;
-  do {
-    n = fread(buf, 1, sizeof(buf), f);
-    if (n > 0 && httpd_resp_send_chunk(req, buf, (ssize_t)n) != ESP_OK) {
-      fclose(f);
-      return ESP_FAIL;
-    }
-  } while (n == sizeof(buf));
-  fclose(f);
-  httpd_resp_send_chunk(req, NULL, 0);
-  return ESP_OK;
-}
-
-static esp_err_t fs_list_handler(httpd_req_t *req) {
-  char query[128] = {0};
-  char dir_path[64] = "/spiffs";
-
-  if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) {
-    httpd_query_key_value(query, "dir", dir_path, sizeof(dir_path));
-  }
-
-  if (!is_path_allowed(dir_path) && strcmp(dir_path, "/spiffs") != 0) {
-    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Path not allowed");
-    return ESP_FAIL;
-  }
-
-  DIR *d = opendir(dir_path);
-  cJSON *json = cJSON_CreateObject();
-  cJSON *files = cJSON_CreateArray();
-
-  if (d) {
-    struct dirent *entry;
-    while ((entry = readdir(d)) != NULL) {
-      cJSON *item = cJSON_CreateObject();
-      cJSON_AddStringToObject(item, "name", entry->d_name);
-
-      char full_path[320];
-      snprintf(full_path, sizeof(full_path), "%s/%s", dir_path, entry->d_name);
-      struct stat st;
-      if (stat(full_path, &st) == 0) {
-        cJSON_AddNumberToObject(item, "size", (double)st.st_size);
-      }
-      cJSON_AddItemToArray(files, item);
-    }
-    closedir(d);
-    cJSON_AddBoolToObject(json, "success", true);
-  } else {
-    cJSON_AddBoolToObject(json, "success", false);
-    cJSON_AddStringToObject(json, "error", "Cannot open directory");
-  }
-
-  cJSON_AddItemToObject(json, "files", files);
-  char *json_str = cJSON_Print(json);
-  httpd_resp_set_type(req, "application/json");
-  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
-  free(json_str);
-  cJSON_Delete(json);
-  return ESP_OK;
-}
-
-/* ================================================================== */
-/*  HybridFlow 1 tuning  (only when TAS57xx DAC is configured)         */
-/* ================================================================== */
-
-#ifdef CONFIG_DAC_TAS57XX
-
-/* A float widened to double carries its representation error into the JSON
- * (0.707f becomes 0.707000017166), which then shows up in the UI's inputs. */
-static double hf1_round(float v, double scale) {
-  return round((double)v * scale) / scale;
-}
-
-static void hf1_add_float(cJSON *o, const char *name, float v) {
-  cJSON_AddNumberToObject(o, name, hf1_round(v, 1e4));
-}
-
-static cJSON *hf1_bq_to_json(const tas57xx_bq_t *bq) {
-  cJSON *o = cJSON_CreateObject();
-  cJSON_AddNumberToObject(o, "type", (double)bq->type);
-  cJSON_AddNumberToObject(o, "sub", (double)bq->subtype);
-  hf1_add_float(o, "freq", bq->freq_hz);
-  hf1_add_float(o, "q", bq->q);
-  hf1_add_float(o, "gain", bq->gain_db);
-  cJSON *c = cJSON_AddArrayToObject(o, "coeff");
-  for (int i = 0; i < TAS57XX_BQ_WORDS; i++) {
-    // 8 places keeps the DSP's 1.23 resolution, which 4 would quantise away.
-    cJSON_AddItemToArray(c, cJSON_CreateNumber(hf1_round(bq->coeff[i], 1e8)));
-  }
-  return o;
-}
-
-static void hf1_bq_from_json(const cJSON *o, tas57xx_bq_t *bq) {
-  if (!cJSON_IsObject(o)) {
-    return;
-  }
-  const cJSON *v = cJSON_GetObjectItem(o, "type");
-  if (json_int_in_range(v, 0, TAS57XX_BQ_TYPE_MAX - 1)) {
-    bq->type = (tas57xx_bq_type_t)v->valueint;
-  }
-  v = cJSON_GetObjectItem(o, "sub");
-  if (json_int_in_range(v, 0, TAS57XX_BQ_SUB_MAX - 1)) {
-    bq->subtype = (tas57xx_bq_subtype_t)v->valueint;
-  }
-  v = cJSON_GetObjectItem(o, "freq");
-  if (cJSON_IsNumber(v)) {
-    bq->freq_hz = (float)v->valuedouble;
-  }
-  v = cJSON_GetObjectItem(o, "q");
-  if (cJSON_IsNumber(v)) {
-    bq->q = (float)v->valuedouble;
-  }
-  v = cJSON_GetObjectItem(o, "gain");
-  if (cJSON_IsNumber(v)) {
-    bq->gain_db = (float)v->valuedouble;
-  }
-  v = cJSON_GetObjectItem(o, "coeff");
-  if (cJSON_IsArray(v) && cJSON_GetArraySize(v) == TAS57XX_BQ_WORDS) {
-    for (int i = 0; i < TAS57XX_BQ_WORDS; i++) {
-      const cJSON *n = cJSON_GetArrayItem(v, i);
-      if (cJSON_IsNumber(n)) {
-        bq->coeff[i] = (float)n->valuedouble;
-      }
-    }
-  }
-}
-
-static void hf1_num_from_json(const cJSON *parent, const char *key,
-                              float *dst) {
-  const cJSON *v = cJSON_GetObjectItem(parent, key);
-  if (cJSON_IsNumber(v)) {
-    *dst = (float)v->valuedouble;
-  }
-}
-
-static cJSON *hf1_config_to_json(const tas57xx_hf1_config_t *cfg) {
-  cJSON *root = cJSON_CreateObject();
-  cJSON_AddBoolToObject(root, "available", dac_tas57xx_hf1_available());
-  cJSON_AddNumberToObject(root, "sample_rate", (double)cfg->sample_rate_hz);
-
-  cJSON *eq = cJSON_AddArrayToObject(root, "eq");
-  for (int i = 0; i < TAS57XX_HF1_EQ_BANDS; i++) {
-    cJSON_AddItemToArray(eq, hf1_bq_to_json(&cfg->eq[i]));
-  }
-
-  cJSON *pbe = cJSON_AddObjectToObject(root, "pbe");
-  hf1_add_float(pbe, "hpf", cfg->pbe.hpf_hz);
-  cJSON_AddNumberToObject(pbe, "harmonic", cfg->pbe.harmonic);
-  cJSON_AddNumberToObject(pbe, "effect", cfg->pbe.effect);
-  cJSON_AddBoolToObject(pbe, "enabled", cfg->pbe_enabled);
-
-  cJSON *dbe = cJSON_AddObjectToObject(root, "dbe");
-  cJSON *hi = cJSON_AddArrayToObject(dbe, "high");
-  cJSON *lo = cJSON_AddArrayToObject(dbe, "low");
-  for (int i = 0; i < TAS57XX_HF1_DBE_EQ_BANDS; i++) {
-    cJSON_AddItemToArray(hi, hf1_bq_to_json(&cfg->dbe_high[i]));
-    cJSON_AddItemToArray(lo, hf1_bq_to_json(&cfg->dbe_low[i]));
-  }
-  hf1_add_float(dbe, "lower_db", cfg->dbe_lower_db);
-  hf1_add_float(dbe, "upper_db", cfg->dbe_upper_db);
-  hf1_add_float(dbe, "sense_lo", cfg->sense_lower_hz);
-  hf1_add_float(dbe, "sense_hi", cfg->sense_upper_hz);
-  hf1_add_float(dbe, "window_ms", cfg->sense_window_ms);
-
-  cJSON *drc = cJSON_AddObjectToObject(root, "drc");
-  cJSON *cross = cJSON_AddArrayToObject(drc, "cross");
-  for (int i = 0; i < TAS57XX_HF1_DRC_CROSS_SECTIONS; i++) {
-    cJSON_AddItemToArray(cross, hf1_bq_to_json(&cfg->drc_cross[i]));
-  }
-  cJSON *mix = cJSON_AddArrayToObject(drc, "mix");
-  for (int i = 0; i < TAS57XX_HF1_DRC_BANDS; i++) {
-    cJSON_AddItemToArray(mix,
-                         cJSON_CreateNumber(hf1_round(cfg->drc_mix[i], 1e4)));
-  }
-  cJSON *timing = cJSON_AddArrayToObject(drc, "timing");
-  for (int i = 0; i < TAS57XX_HF1_DRC_BANDS; i++) {
-    cJSON *t = cJSON_CreateObject();
-    hf1_add_float(t, "energy", cfg->drc_timing[i].energy_ms);
-    hf1_add_float(t, "attack", cfg->drc_timing[i].attack_ms);
-    hf1_add_float(t, "decay", cfg->drc_timing[i].decay_ms);
-    cJSON_AddItemToArray(timing, t);
-  }
-  cJSON *regions = cJSON_AddArrayToObject(drc, "regions");
-  for (int i = 0; i < TAS57XX_HF1_DRC_REGIONS; i++) {
-    cJSON *r = cJSON_CreateObject();
-    cJSON_AddNumberToObject(r, "mode", cfg->drc_region[i].mode);
-    hf1_add_float(r, "ratio", cfg->drc_region[i].ratio);
-    cJSON_AddItemToArray(regions, r);
-  }
-  hf1_add_float(drc, "thresh1", cfg->drc_thresh1_db);
-  hf1_add_float(drc, "thresh2", cfg->drc_thresh2_db);
-
-  hf1_add_float(root, "smooth_clip", cfg->smooth_clip_db);
-  hf1_add_float(root, "fine_volume", cfg->fine_volume_db);
-  return root;
-}
-
-/* Overlays whatever the body supplies onto the current tuning, so a client can
- * send one section without having to echo the rest back correctly. */
-static void hf1_config_from_json(const cJSON *root, tas57xx_hf1_config_t *cfg) {
-  const cJSON *v = cJSON_GetObjectItem(root, "sample_rate");
-  if (json_int_in_range(v, 8000, 192000)) {
-    cfg->sample_rate_hz = (uint32_t)v->valueint;
-  }
-
-  const cJSON *eq = cJSON_GetObjectItem(root, "eq");
-  if (cJSON_IsArray(eq)) {
-    int n = cJSON_GetArraySize(eq);
-    for (int i = 0; i < n && i < TAS57XX_HF1_EQ_BANDS; i++) {
-      hf1_bq_from_json(cJSON_GetArrayItem(eq, i), &cfg->eq[i]);
-    }
-  }
-
-  const cJSON *pbe = cJSON_GetObjectItem(root, "pbe");
-  if (cJSON_IsObject(pbe)) {
-    hf1_num_from_json(pbe, "hpf", &cfg->pbe.hpf_hz);
-    v = cJSON_GetObjectItem(pbe, "harmonic");
-    if (json_int_in_range(v, 0, TAS57XX_HF1_PBE_HARMONIC_MAX)) {
-      cfg->pbe.harmonic = v->valueint;
-    }
-    v = cJSON_GetObjectItem(pbe, "effect");
-    if (json_int_in_range(v, TAS57XX_HF1_PBE_EFFECT_MIN,
-                          TAS57XX_HF1_PBE_EFFECT_MAX)) {
-      cfg->pbe.effect = v->valueint;
-    }
-    v = cJSON_GetObjectItem(pbe, "enabled");
-    if (cJSON_IsBool(v)) {
-      cfg->pbe_enabled = cJSON_IsTrue(v);
-    }
-  }
-
-  const cJSON *dbe = cJSON_GetObjectItem(root, "dbe");
-  if (cJSON_IsObject(dbe)) {
-    const cJSON *hi = cJSON_GetObjectItem(dbe, "high");
-    const cJSON *lo = cJSON_GetObjectItem(dbe, "low");
-    for (int i = 0; i < TAS57XX_HF1_DBE_EQ_BANDS; i++) {
-      if (cJSON_IsArray(hi)) {
-        hf1_bq_from_json(cJSON_GetArrayItem(hi, i), &cfg->dbe_high[i]);
-      }
-      if (cJSON_IsArray(lo)) {
-        hf1_bq_from_json(cJSON_GetArrayItem(lo, i), &cfg->dbe_low[i]);
-      }
-    }
-    hf1_num_from_json(dbe, "lower_db", &cfg->dbe_lower_db);
-    hf1_num_from_json(dbe, "upper_db", &cfg->dbe_upper_db);
-    hf1_num_from_json(dbe, "sense_lo", &cfg->sense_lower_hz);
-    hf1_num_from_json(dbe, "sense_hi", &cfg->sense_upper_hz);
-    hf1_num_from_json(dbe, "window_ms", &cfg->sense_window_ms);
-  }
-
-  const cJSON *drc = cJSON_GetObjectItem(root, "drc");
-  if (cJSON_IsObject(drc)) {
-    const cJSON *cross = cJSON_GetObjectItem(drc, "cross");
-    if (cJSON_IsArray(cross) &&
-        cJSON_GetArraySize(cross) == TAS57XX_HF1_DRC_CROSS_SECTIONS) {
-      for (int i = 0; i < TAS57XX_HF1_DRC_CROSS_SECTIONS; i++) {
-        hf1_bq_from_json(cJSON_GetArrayItem(cross, i), &cfg->drc_cross[i]);
-      }
-    }
-    const cJSON *mix = cJSON_GetObjectItem(drc, "mix");
-    if (cJSON_IsArray(mix) &&
-        cJSON_GetArraySize(mix) == TAS57XX_HF1_DRC_BANDS) {
-      for (int i = 0; i < TAS57XX_HF1_DRC_BANDS; i++) {
-        const cJSON *v = cJSON_GetArrayItem(mix, i);
-        if (cJSON_IsNumber(v)) {
-          cfg->drc_mix[i] = (float)v->valuedouble;
-        }
-      }
-    }
-    const cJSON *timing = cJSON_GetObjectItem(drc, "timing");
-    for (int i = 0; cJSON_IsArray(timing) && i < TAS57XX_HF1_DRC_BANDS; i++) {
-      const cJSON *t = cJSON_GetArrayItem(timing, i);
-      if (cJSON_IsObject(t)) {
-        hf1_num_from_json(t, "energy", &cfg->drc_timing[i].energy_ms);
-        hf1_num_from_json(t, "attack", &cfg->drc_timing[i].attack_ms);
-        hf1_num_from_json(t, "decay", &cfg->drc_timing[i].decay_ms);
-      }
-    }
-    const cJSON *regions = cJSON_GetObjectItem(drc, "regions");
-    for (int i = 0; cJSON_IsArray(regions) && i < TAS57XX_HF1_DRC_REGIONS;
-         i++) {
-      const cJSON *r = cJSON_GetArrayItem(regions, i);
-      if (cJSON_IsObject(r)) {
-        v = cJSON_GetObjectItem(r, "mode");
-        if (json_int_in_range(v, 0, TAS57XX_HF1_DRC_EXPAND)) {
-          cfg->drc_region[i].mode = v->valueint;
-        }
-        hf1_num_from_json(r, "ratio", &cfg->drc_region[i].ratio);
-      }
-    }
-    hf1_num_from_json(drc, "thresh1", &cfg->drc_thresh1_db);
-    hf1_num_from_json(drc, "thresh2", &cfg->drc_thresh2_db);
-  }
-
-  hf1_num_from_json(root, "smooth_clip", &cfg->smooth_clip_db);
-  hf1_num_from_json(root, "fine_volume", &cfg->fine_volume_db);
-}
-
-static esp_err_t hf1_send_result(httpd_req_t *req, esp_err_t err) {
-  cJSON *resp = cJSON_CreateObject();
-  cJSON_AddBoolToObject(resp, "success", err == ESP_OK);
-  if (err != ESP_OK) {
-    cJSON_AddStringToObject(resp, "error", esp_err_to_name(err));
-  }
-  char *s = cJSON_PrintUnformatted(resp);
-  httpd_resp_set_type(req, "application/json");
-  httpd_resp_send(req, s, HTTPD_RESP_USE_STRLEN);
-  free(s);
-  cJSON_Delete(resp);
-  return ESP_OK;
-}
-
-/* One page for every flow: it asks which one is loaded and shows that, and
- * offers to swap between the bases that are present. A board only ever runs
- * one at a time, so there is no reason to ship the machinery twice. */
-static esp_err_t hf_page_handler(httpd_req_t *req) {
-  return serve_spiffs_file(req, "/spiffs/www/hf.html", "text/html");
-}
-
-static esp_err_t hf1_get_handler(httpd_req_t *req) {
-  tas57xx_hf1_config_t cfg;
-  if (dac_tas57xx_hf1_get(&cfg) != ESP_OK) {
-    return hf1_send_result(req, ESP_ERR_INVALID_STATE);
-  }
-  cJSON *root = hf1_config_to_json(&cfg);
-  char *s = cJSON_PrintUnformatted(root);
-  httpd_resp_set_type(req, "application/json");
-  httpd_resp_send(req, s, HTTPD_RESP_USE_STRLEN);
-  free(s);
-  cJSON_Delete(root);
-  return ESP_OK;
-}
-
-static esp_err_t hf1_post_handler(httpd_req_t *req) {
-  char *content = recv_body(req, 12288);
-  if (!content) {
-    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Body required (max 8KB)");
-    return ESP_FAIL;
-  }
-  cJSON *root = cJSON_Parse(content);
-  free(content);
-  if (!root) {
-    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
-    return ESP_FAIL;
-  }
-
-  tas57xx_hf1_config_t cfg;
-  esp_err_t err = dac_tas57xx_hf1_get(&cfg);
-  if (err == ESP_OK) {
-    hf1_config_from_json(root, &cfg);
-    err = dac_tas57xx_hf1_set(&cfg);
-  }
-  cJSON_Delete(root);
-  return hf1_send_result(req, err);
-}
-
-static esp_err_t hf1_commit_handler(httpd_req_t *req) {
-  return hf1_send_result(req, dac_tas57xx_hf1_commit());
-}
-
-static esp_err_t hf1_revert_handler(httpd_req_t *req) {
-  return hf1_send_result(req, dac_tas57xx_hf1_revert());
-}
-
-/* HF3 reuses the hf1_* JSON helpers above: a biquad is a biquad, and the two
- * flows differ only in how many of them there are and what they feed. */
-
-static cJSON *hf3_way_to_json(const tas57xx_hf3_config_t *cfg, int w) {
-  cJSON *o = cJSON_CreateObject();
-  cJSON_AddItemToObject(o, "crossover", hf1_bq_to_json(&cfg->crossover[w]));
-  cJSON *eq = cJSON_AddArrayToObject(o, "eq");
-  for (int i = 0; i < TAS57XX_HF3_EQ_BANDS; i++) {
-    cJSON_AddItemToArray(eq, hf1_bq_to_json(&cfg->eq[w][i]));
-  }
-  return o;
-}
-
-static cJSON *hf3_config_to_json(const tas57xx_hf3_config_t *cfg) {
-  cJSON *root = cJSON_CreateObject();
-  cJSON_AddBoolToObject(root, "available", dac_tas57xx_hf3_available());
-  cJSON_AddNumberToObject(root, "sample_rate", (double)cfg->sample_rate_hz);
-
-  cJSON *ways = cJSON_AddArrayToObject(root, "ways");
-  for (int w = 0; w < TAS57XX_HF3_WAYS; w++) {
-    cJSON_AddItemToArray(ways, hf3_way_to_json(cfg, w));
-  }
-  cJSON_AddNumberToObject(root, "high_delay", cfg->high_delay_samples);
-
-  cJSON *pbe = cJSON_AddObjectToObject(root, "pbe");
-  hf1_add_float(pbe, "hpf", cfg->pbe.hpf_hz);
-  cJSON_AddNumberToObject(pbe, "harmonic", cfg->pbe.harmonic);
-  cJSON_AddNumberToObject(pbe, "effect", cfg->pbe.effect);
-  cJSON_AddBoolToObject(pbe, "enabled", cfg->pbe_enabled);
-
-  cJSON *dbe = cJSON_AddObjectToObject(root, "dbe");
-  cJSON *hi = cJSON_AddArrayToObject(dbe, "high");
-  for (int i = 0; i < TAS57XX_HF3_DBE_HL_BANDS; i++) {
-    cJSON_AddItemToArray(hi, hf1_bq_to_json(&cfg->dbe_high[i]));
-  }
-  cJSON *lo = cJSON_AddArrayToObject(dbe, "low");
-  for (int i = 0; i < TAS57XX_HF3_DBE_LL_BANDS; i++) {
-    cJSON_AddItemToArray(lo, hf1_bq_to_json(&cfg->dbe_low[i]));
-  }
-  hf1_add_float(dbe, "lower_db", cfg->dbe_lower_db);
-  hf1_add_float(dbe, "upper_db", cfg->dbe_upper_db);
-  hf1_add_float(dbe, "sense_lo", cfg->sense_lower_hz);
-  hf1_add_float(dbe, "sense_hi", cfg->sense_upper_hz);
-  hf1_add_float(dbe, "window_ms", cfg->sense_window_ms);
-
-  cJSON *drc = cJSON_AddObjectToObject(root, "drc");
-  cJSON_AddItemToObject(drc, "split_low", hf1_bq_to_json(&cfg->drc_split_low));
-  cJSON_AddItemToObject(drc, "split_high",
-                        hf1_bq_to_json(&cfg->drc_split_high));
-  hf1_add_float(drc, "mix_low", cfg->drc_mix_low);
-  hf1_add_float(drc, "mix_mid", cfg->drc_mix_mid);
-  cJSON *timing = cJSON_AddArrayToObject(drc, "timing");
-  for (int i = 0; i < TAS57XX_HF3_DRC_BANDS; i++) {
-    cJSON *t = cJSON_CreateObject();
-    hf1_add_float(t, "energy", cfg->drc_timing[i].energy_ms);
-    hf1_add_float(t, "attack", cfg->drc_timing[i].attack_ms);
-    hf1_add_float(t, "decay", cfg->drc_timing[i].decay_ms);
-    cJSON_AddItemToArray(timing, t);
-  }
-  cJSON *regions = cJSON_AddArrayToObject(drc, "regions");
-  for (int i = 0; i < TAS57XX_HF3_DRC_REGIONS; i++) {
-    cJSON *r = cJSON_CreateObject();
-    cJSON_AddNumberToObject(r, "mode", cfg->drc_region[i].mode);
-    hf1_add_float(r, "ratio", cfg->drc_region[i].ratio);
-    cJSON_AddItemToArray(regions, r);
-  }
-  hf1_add_float(drc, "thresh1", cfg->drc_thresh1_db);
-  hf1_add_float(drc, "thresh2", cfg->drc_thresh2_db);
-
-  hf1_add_float(root, "smooth_clip", cfg->smooth_clip_db);
-  return root;
-}
-
-/* Overlays whatever the body supplies onto the current tuning. The input mixer
- * is deliberately absent: it selects which channel this speaker plays, and is
- * owned by the channel-mode setting rather than by a tuning. */
-static void hf3_config_from_json(const cJSON *root, tas57xx_hf3_config_t *cfg) {
-  const cJSON *v = cJSON_GetObjectItem(root, "sample_rate");
-  if (json_int_in_range(v, 8000, 192000)) {
-    cfg->sample_rate_hz = (uint32_t)v->valueint;
-  }
-  v = cJSON_GetObjectItem(root, "high_delay");
-  if (json_int_in_range(v, 0, TAS57XX_HF3_DELAY_MAX)) {
-    cfg->high_delay_samples = v->valueint;
-  }
-
-  const cJSON *ways = cJSON_GetObjectItem(root, "ways");
-  for (int w = 0; cJSON_IsArray(ways) && w < TAS57XX_HF3_WAYS; w++) {
-    const cJSON *way = cJSON_GetArrayItem(ways, w);
-    if (!cJSON_IsObject(way)) {
-      continue;
-    }
-    hf1_bq_from_json(cJSON_GetObjectItem(way, "crossover"), &cfg->crossover[w]);
-    const cJSON *eq = cJSON_GetObjectItem(way, "eq");
-    for (int i = 0; cJSON_IsArray(eq) && i < TAS57XX_HF3_EQ_BANDS; i++) {
-      hf1_bq_from_json(cJSON_GetArrayItem(eq, i), &cfg->eq[w][i]);
-    }
-  }
-
-  const cJSON *pbe = cJSON_GetObjectItem(root, "pbe");
-  if (cJSON_IsObject(pbe)) {
-    hf1_num_from_json(pbe, "hpf", &cfg->pbe.hpf_hz);
-    v = cJSON_GetObjectItem(pbe, "harmonic");
-    if (json_int_in_range(v, 0, TAS57XX_HF3_PBE_HARMONIC_MAX)) {
-      cfg->pbe.harmonic = v->valueint;
-    }
-    v = cJSON_GetObjectItem(pbe, "effect");
-    if (json_int_in_range(v, TAS57XX_HF3_PBE_EFFECT_MIN,
-                          TAS57XX_HF3_PBE_EFFECT_MAX)) {
-      cfg->pbe.effect = v->valueint;
-    }
-    v = cJSON_GetObjectItem(pbe, "enabled");
-    if (cJSON_IsBool(v)) {
-      cfg->pbe_enabled = cJSON_IsTrue(v);
-    }
-  }
-
-  const cJSON *dbe = cJSON_GetObjectItem(root, "dbe");
-  if (cJSON_IsObject(dbe)) {
-    const cJSON *hi = cJSON_GetObjectItem(dbe, "high");
-    for (int i = 0; cJSON_IsArray(hi) && i < TAS57XX_HF3_DBE_HL_BANDS; i++) {
-      hf1_bq_from_json(cJSON_GetArrayItem(hi, i), &cfg->dbe_high[i]);
-    }
-    const cJSON *lo = cJSON_GetObjectItem(dbe, "low");
-    for (int i = 0; cJSON_IsArray(lo) && i < TAS57XX_HF3_DBE_LL_BANDS; i++) {
-      hf1_bq_from_json(cJSON_GetArrayItem(lo, i), &cfg->dbe_low[i]);
-    }
-    hf1_num_from_json(dbe, "lower_db", &cfg->dbe_lower_db);
-    hf1_num_from_json(dbe, "upper_db", &cfg->dbe_upper_db);
-    hf1_num_from_json(dbe, "sense_lo", &cfg->sense_lower_hz);
-    hf1_num_from_json(dbe, "sense_hi", &cfg->sense_upper_hz);
-    hf1_num_from_json(dbe, "window_ms", &cfg->sense_window_ms);
-  }
-
-  const cJSON *drc = cJSON_GetObjectItem(root, "drc");
-  if (cJSON_IsObject(drc)) {
-    hf1_bq_from_json(cJSON_GetObjectItem(drc, "split_low"),
-                     &cfg->drc_split_low);
-    hf1_bq_from_json(cJSON_GetObjectItem(drc, "split_high"),
-                     &cfg->drc_split_high);
-    hf1_num_from_json(drc, "mix_low", &cfg->drc_mix_low);
-    hf1_num_from_json(drc, "mix_mid", &cfg->drc_mix_mid);
-    const cJSON *timing = cJSON_GetObjectItem(drc, "timing");
-    for (int i = 0; cJSON_IsArray(timing) && i < TAS57XX_HF3_DRC_BANDS; i++) {
-      const cJSON *t = cJSON_GetArrayItem(timing, i);
-      if (cJSON_IsObject(t)) {
-        hf1_num_from_json(t, "energy", &cfg->drc_timing[i].energy_ms);
-        hf1_num_from_json(t, "attack", &cfg->drc_timing[i].attack_ms);
-        hf1_num_from_json(t, "decay", &cfg->drc_timing[i].decay_ms);
-      }
-    }
-    const cJSON *regions = cJSON_GetObjectItem(drc, "regions");
-    for (int i = 0; cJSON_IsArray(regions) && i < TAS57XX_HF3_DRC_REGIONS;
-         i++) {
-      const cJSON *r = cJSON_GetArrayItem(regions, i);
-      if (cJSON_IsObject(r)) {
-        v = cJSON_GetObjectItem(r, "mode");
-        if (json_int_in_range(v, 0, TAS57XX_HF3_DRC_EXPAND)) {
-          cfg->drc_region[i].mode = v->valueint;
-        }
-        hf1_num_from_json(r, "ratio", &cfg->drc_region[i].ratio);
-      }
-    }
-    hf1_num_from_json(drc, "thresh1", &cfg->drc_thresh1_db);
-    hf1_num_from_json(drc, "thresh2", &cfg->drc_thresh2_db);
-  }
-
-  hf1_num_from_json(root, "smooth_clip", &cfg->smooth_clip_db);
-}
-
-static esp_err_t hf3_get_handler(httpd_req_t *req) {
-  tas57xx_hf3_config_t cfg;
-  if (dac_tas57xx_hf3_get(&cfg) != ESP_OK) {
-    return hf1_send_result(req, ESP_ERR_INVALID_STATE);
-  }
-  cJSON *root = hf3_config_to_json(&cfg);
-  char *s = cJSON_PrintUnformatted(root);
-  httpd_resp_set_type(req, "application/json");
-  httpd_resp_send(req, s, HTTPD_RESP_USE_STRLEN);
-  free(s);
-  cJSON_Delete(root);
-  return ESP_OK;
-}
-
-static esp_err_t hf3_post_handler(httpd_req_t *req) {
-  char *content = recv_body(req, 12288);
-  if (!content) {
-    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Body required (max 12KB)");
-    return ESP_FAIL;
-  }
-  cJSON *root = cJSON_Parse(content);
-  free(content);
-  if (!root) {
-    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
-    return ESP_FAIL;
-  }
-
-  tas57xx_hf3_config_t cfg;
-  esp_err_t err = dac_tas57xx_hf3_get(&cfg);
-  if (err == ESP_OK) {
-    hf3_config_from_json(root, &cfg);
-    err = dac_tas57xx_hf3_set(&cfg);
-  }
-  cJSON_Delete(root);
-  return hf1_send_result(req, err);
-}
-
-static esp_err_t hf3_commit_handler(httpd_req_t *req) {
-  return hf1_send_result(req, dac_tas57xx_hf3_commit());
-}
-
-static esp_err_t hf3_revert_handler(httpd_req_t *req) {
-  return hf1_send_result(req, dac_tas57xx_hf3_revert());
-}
-
-/* ---- Flow selection --------------------------------------------------- */
-
-static esp_err_t hf_flow_get_handler(httpd_req_t *req) {
-  cJSON *root = cJSON_CreateObject();
-  cJSON_AddNumberToObject(root, "active", dac_tas57xx_active_flow());
-  cJSON_AddNumberToObject(root, "sample_rate", dac_tas57xx_flow_sample_rate());
-  cJSON *avail = cJSON_AddArrayToObject(root, "available");
-  for (int flow = 1; flow <= 3; flow += 2) {
-    if (dac_tas57xx_flow_base_available(flow)) {
-      cJSON_AddItemToArray(avail, cJSON_CreateNumber(flow));
-    }
-  }
-  cJSON_AddBoolToObject(root, "success", true);
-  char *s = cJSON_PrintUnformatted(root);
-  httpd_resp_set_type(req, "application/json");
-  httpd_resp_send(req, s, HTTPD_RESP_USE_STRLEN);
-  free(s);
-  cJSON_Delete(root);
-  return ESP_OK;
-}
-
-static esp_err_t hf_flow_post_handler(httpd_req_t *req) {
-  char *body = recv_body(req, 128);
-  if (body == NULL) {
-    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid body");
-    return ESP_FAIL;
-  }
-  cJSON *root = cJSON_Parse(body);
-  free(body);
-  cJSON *flow = root ? cJSON_GetObjectItem(root, "flow") : NULL;
-  int want = cJSON_IsNumber(flow) ? flow->valueint : -1;
-  cJSON_Delete(root);
-  if (want != 0 && want != 1 && want != 3) {
-    httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Expected flow 0, 1 or 3");
-    return ESP_FAIL;
-  }
-
-  /* Bi-amp hands the two amplifier outputs to a woofer and a tweeter, so the
-   * first sound after a switch may be going somewhere it should not. Turn the
-   * volume down and leave it down until whoever asked has checked. */
-  if (want != dac_tas57xx_active_flow()) {
-    settings_set_volume(VOLUME_UI_MIN_DB);
-  }
-  return hf1_send_result(req, dac_tas57xx_select_flow(want));
-}
-
-#endif /* CONFIG_DAC_TAS57XX */
-
-/* ================================================================== */
-/*  Biquad chains  (TAS58xx DSP, or the software EQ on plain DACs)     */
-/* ================================================================== */
-
-#ifdef HAS_BQ_API
 
 /* ---------- Parametric biquad chains ---------- */
 
-/* The /bq page drives either the TAS58xx DSP or, on plain DACs, the software
- * EQ. These wrappers are the whole of what the handlers need from either, so
- * the JSON side is shared. */
-#ifdef CONFIG_DAC_TAS58XX
-
-#define EQB_CHANNELS    TAS58XX_BQ_CHANNELS
-#define EQB_SLOTS       TAS58XX_BQ_SLOTS
-#define EQB_GAIN_MIN_DB TAS58XX_GAIN_MIN_DB
-#define EQB_GAIN_MAX_DB TAS58XX_GAIN_MAX_DB
-#define EQB_MIX_COUNT   TAS58XX_MIX_COUNT
-#define EQB_MIX_STEREO  TAS58XX_MIX_STEREO
-
-static int eqb_devices(void) {
-  return dac_tas58xx_get_device_count();
-}
-
-/* Which amplifier a chain belongs to, so the page can label the columns
- * without duplicating the dual-DAC wiring logic. */
-static const char *eqb_role(int dev) {
-  if (dev == 0) {
-    return dac_tas58xx_get_active_first_pbtl() ? "mono" : "stereo";
-  }
-  return dac_tas58xx_get_active_second_pbtl() ? "mono" : "stereo";
-}
-
-static bool eqb_pbtl(int dev) {
-  return dac_tas58xx_is_pbtl(dev);
-}
-static uint32_t eqb_rate(int dev) {
-  return dac_tas58xx_bq_device_sample_rate(dev);
-}
-static bool eqb_get_ganged(int dev) {
-  return dac_tas58xx_bq_get_ganged(dev);
-}
-static void eqb_set_ganged(int dev, bool ganged) {
-  dac_tas58xx_bq_set_ganged(dev, ganged);
-}
-static bool eqb_get_chain(int dev, int ch, tas58xx_bq_t out[EQB_SLOTS]) {
-  return dac_tas58xx_bq_get(dev, ch, out);
-}
-static esp_err_t eqb_set_chain(int dev, int ch,
-                               const tas58xx_bq_t in[EQB_SLOTS]) {
-  return dac_tas58xx_bq_set(dev, ch, in);
-}
-/* The chip's coefficient words stop at 16, so a boost steep enough to need
- * more is turned away here, with a reason the page can show. */
-static bool eqb_check(const tas58xx_bq_t *bq, const char **why) {
-  if (!tas58xx_bq_validate(bq, why)) {
-    return false;
-  }
-  if (!tas58xx_bq_fits(bq)) {
-    *why = "too much boost for the amplifier's DSP";
-    return false;
-  }
-  return true;
-}
-static esp_err_t eqb_commit(void) {
-  return dac_tas58xx_bq_commit();
-}
-static esp_err_t eqb_revert(void) {
-  return dac_tas58xx_bq_revert();
-}
-static float eqb_get_gain(int dev, int ch) {
-  return dac_tas58xx_get_gain_db(dev, ch);
-}
-static bool eqb_get_mute(int dev, int ch) {
-  return dac_tas58xx_get_ch_mute(dev, ch);
-}
-static int eqb_get_mix(int dev) {
-  return (int)dac_tas58xx_get_mix(dev);
-}
-static bool eqb_can_route(int dev) {
-  return dac_tas58xx_can_route(dev);
-}
-
-static void eqb_set_gain(int dev, int ch, float db) {
-  dac_tas58xx_set_gain_db(dev, ch, db);
-  float saved[SETTINGS_AMP_OUTPUTS];
-  for (int i = 0; i < SETTINGS_AMP_OUTPUTS; i++) {
-    saved[i] = dac_tas58xx_get_gain_db(i / SETTINGS_AMP_CHANNELS,
-                                       i % SETTINGS_AMP_CHANNELS);
-  }
-  settings_set_amp_gain(saved);
-}
-
-static void eqb_set_mute(int dev, int ch, bool mute) {
-  dac_tas58xx_set_ch_mute(dev, ch, mute);
-  uint8_t saved[SETTINGS_AMP_OUTPUTS];
-  for (int i = 0; i < SETTINGS_AMP_OUTPUTS; i++) {
-    saved[i] = dac_tas58xx_get_ch_mute(i / SETTINGS_AMP_CHANNELS,
-                                       i % SETTINGS_AMP_CHANNELS);
-  }
-  settings_set_amp_mute(saved);
-}
-
-static void eqb_set_mix(int dev, int mix) {
-  dac_tas58xx_set_mix(dev, (tas58xx_mix_t)mix);
-  uint8_t saved[SETTINGS_AMPS];
-  for (int i = 0; i < SETTINGS_AMPS; i++) {
-    saved[i] = (uint8_t)dac_tas58xx_get_mix(i);
-  }
-  settings_set_amp_mix(saved);
-}
-/* The DSP's filters have headroom of their own; nothing is turned down. */
-static bool eqb_preamp_db(float *db) {
-  (void)db;
-  return false;
-}
-
-#else /* CONFIG_SOFTWARE_EQ */
+/* The /bq page drives the software EQ through these wrappers. The page and
+ * its JSON allow more than one amplifier; the badge has one. */
 
 #define EQB_CHANNELS    AUDIO_EQ_CHANNELS
 #define EQB_SLOTS       AUDIO_EQ_SLOTS
@@ -2975,17 +1134,16 @@ static void eqb_set_ganged(int dev, bool ganged) {
   (void)dev;
   audio_eq_set_ganged(ganged);
 }
-static bool eqb_get_chain(int dev, int ch, tas58xx_bq_t out[EQB_SLOTS]) {
+static bool eqb_get_chain(int dev, int ch, bq_t out[EQB_SLOTS]) {
   (void)dev;
   return audio_eq_get_chain(ch, out);
 }
-static esp_err_t eqb_set_chain(int dev, int ch,
-                               const tas58xx_bq_t in[EQB_SLOTS]) {
+static esp_err_t eqb_set_chain(int dev, int ch, const bq_t in[EQB_SLOTS]) {
   (void)dev;
   return audio_eq_set_chain(ch, in);
 }
-static bool eqb_check(const tas58xx_bq_t *bq, const char **why) {
-  return tas58xx_bq_validate(bq, why);
+static bool eqb_check(const bq_t *bq, const char **why) {
+  return bq_validate(bq, why);
 }
 static esp_err_t eqb_commit(void) {
   return audio_eq_commit();
@@ -3027,22 +1185,15 @@ static bool eqb_can_route(int dev) {
   (void)dev;
   return true;
 }
-/* What the software EQ takes off ahead of the filters to fit the boosts. */
-static bool eqb_preamp_db(float *db) {
-  *db = audio_eq_get_preamp_db();
-  return true;
-}
-
-#endif /* CONFIG_DAC_TAS58XX */
 
 /* Enough for 15 filters worth of JSON with room for whitespace. */
 #define BQ_POST_MAX 6144
 
 static esp_err_t bq_page_handler(httpd_req_t *req) {
-  return serve_spiffs_file(req, "/spiffs/www/bq.html", "text/html");
+  return serve_www_file(req, "bq.html", "text/html");
 }
 
-static cJSON *bq_to_json(const tas58xx_bq_t *bq) {
+static cJSON *bq_to_json(const bq_t *bq) {
   cJSON *o = cJSON_CreateObject();
   cJSON_AddNumberToObject(o, "type", bq->type);
   cJSON_AddNumberToObject(o, "sub", bq->sub);
@@ -3052,7 +1203,7 @@ static cJSON *bq_to_json(const tas58xx_bq_t *bq) {
   cJSON_AddNumberToObject(o, "gain", bq->gain_db);
   cJSON_AddNumberToObject(o, "ripple", bq->ripple_db);
   cJSON_AddBoolToObject(o, "invert", bq->invert != 0);
-  if (bq->type == TAS58XX_BQ_CUSTOM) {
+  if (bq->type == BQ_CUSTOM) {
     cJSON *c = cJSON_AddArrayToObject(o, "coeff");
     for (int i = 0; i < 5; i++) {
       cJSON_AddItemToArray(c, cJSON_CreateNumber(bq->coeff[i]));
@@ -3063,21 +1214,21 @@ static cJSON *bq_to_json(const tas58xx_bq_t *bq) {
 
 /* Missing members keep their default, so the page can send a sparse filter.
  * The values themselves are checked by the driver, which owns the limits. */
-static bool bq_from_json(const cJSON *o, tas58xx_bq_t *out) {
+static bool bq_from_json(const cJSON *o, bq_t *out) {
   if (!cJSON_IsObject(o)) {
     return false;
   }
-  tas58xx_bq_init_bypass(out);
+  bq_init_bypass(out);
 
   const cJSON *v = cJSON_GetObjectItem(o, "type");
-  if (!json_int_in_range(v, 0, TAS58XX_BQ_TYPE_COUNT - 1)) {
+  if (!json_int_in_range(v, 0, BQ_TYPE_COUNT - 1)) {
     return false;
   }
   out->type = (uint8_t)v->valueint;
 
   v = cJSON_GetObjectItem(o, "sub");
   if (v) {
-    if (!json_int_in_range(v, 0, TAS58XX_BQ_SUB_COUNT - 1)) {
+    if (!json_int_in_range(v, 0, BQ_SUB_COUNT - 1)) {
       return false;
     }
     out->sub = (uint8_t)v->valueint;
@@ -3095,11 +1246,9 @@ static bool bq_from_json(const cJSON *o, tas58xx_bq_t *out) {
     const char *key;
     size_t offset;
   } floats[] = {
-      {"freq", offsetof(tas58xx_bq_t, freq_hz)},
-      {"q", offsetof(tas58xx_bq_t, q)},
-      {"bw", offsetof(tas58xx_bq_t, bandwidth_hz)},
-      {"gain", offsetof(tas58xx_bq_t, gain_db)},
-      {"ripple", offsetof(tas58xx_bq_t, ripple_db)},
+      {"freq", offsetof(bq_t, freq_hz)},     {"q", offsetof(bq_t, q)},
+      {"bw", offsetof(bq_t, bandwidth_hz)},  {"gain", offsetof(bq_t, gain_db)},
+      {"ripple", offsetof(bq_t, ripple_db)},
   };
   for (size_t i = 0; i < sizeof(floats) / sizeof(floats[0]); i++) {
     v = cJSON_GetObjectItem(o, floats[i].key);
@@ -3140,21 +1289,13 @@ static esp_err_t bq_get_handler(httpd_req_t *req) {
   cJSON_AddNumberToObject(json, "rate", eqb_rate(0));
   cJSON_AddNumberToObject(json, "gain_min", EQB_GAIN_MIN_DB);
   cJSON_AddNumberToObject(json, "gain_max", EQB_GAIN_MAX_DB);
-  float preamp_db;
-  if (eqb_preamp_db(&preamp_db)) {
-    cJSON_AddNumberToObject(json, "preamp_db", preamp_db);
-  }
-#ifdef CONFIG_SOFTWARE_EQ_AB
-  /* Present only where the switch works. Not preamp_db, which would tell
-   * the page the board has no DSP. */
-  if (eq_ab_available()) {
-    cJSON_AddBoolToObject(json, "software_ab", eq_ab_get());
-  }
-#endif
+  /* Always 0: boosts play at full level. The page takes its presence as
+   * the sign of the software EQ. */
+  cJSON_AddNumberToObject(json, "preamp_db", 0);
 
   /* Per I2S slot, so the board's rather than one amplifier's. */
   cJSON *delay = cJSON_AddObjectToObject(json, "delay");
-  cJSON_AddBoolToObject(delay, "supported", audio_output_delay_supported());
+  cJSON_AddBoolToObject(delay, "supported", true);
   cJSON_AddNumberToObject(delay, "max_us", AUDIO_DELAY_MAX_US);
   cJSON *delay_us = cJSON_AddArrayToObject(delay, "us");
   for (int c = 0; c < AUDIO_DELAY_CHANNELS; c++) {
@@ -3171,7 +1312,6 @@ static esp_err_t bq_get_handler(httpd_req_t *req) {
     cJSON_AddBoolToObject(amp, "ganged", eqb_get_ganged(d));
     cJSON_AddNumberToObject(amp, "mix", eqb_get_mix(d));
     cJSON_AddBoolToObject(amp, "pbtl", eqb_pbtl(d));
-    /* A TAS5805M cannot route its inputs, so it has only the one routing. */
     cJSON_AddBoolToObject(amp, "mix_fixed", !eqb_can_route(d));
 
     cJSON *gains = cJSON_AddArrayToObject(amp, "gains");
@@ -3183,7 +1323,7 @@ static esp_err_t bq_get_handler(httpd_req_t *req) {
 
     cJSON *chans = cJSON_AddArrayToObject(amp, "channels");
     for (int c = 0; c < EQB_CHANNELS; c++) {
-      tas58xx_bq_t chain[EQB_SLOTS];
+      bq_t chain[EQB_SLOTS];
       cJSON *slots = cJSON_CreateArray();
       if (eqb_get_chain(d, c, chain)) {
         for (int i = 0; i < EQB_SLOTS; i++) {
@@ -3222,26 +1362,6 @@ static esp_err_t bq_post_handler(httpd_req_t *req) {
     return ESP_FAIL;
   }
 
-#ifdef CONFIG_SOFTWARE_EQ_AB
-  /* Which side plays the chains is the board's, not one amplifier's, so it
-   * needs no 'dev' when sent alone. */
-  const cJSON *ab = cJSON_GetObjectItem(json, "software_ab");
-  if (ab) {
-    if (!cJSON_IsBool(ab) || eq_ab_set(cJSON_IsTrue(ab)) != ESP_OK) {
-      cJSON_Delete(json);
-      httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
-                          "The software EQ cannot stand in here");
-      return ESP_FAIL;
-    }
-    if (!cJSON_GetObjectItem(json, "dev")) {
-      cJSON_Delete(json);
-      httpd_resp_set_type(req, "application/json");
-      httpd_resp_sendstr(req, "{\"success\":true}");
-      return ESP_OK;
-    }
-  }
-#endif
-
   /* A delay holds back an I2S slot, which is the board's, so like the
    * switch above it needs no 'dev' when sent alone. Saved at once, as the
    * levels are. */
@@ -3253,13 +1373,6 @@ static esp_err_t bq_post_handler(httpd_req_t *req) {
       cJSON_Delete(json);
       httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
                           "Bad 'out' or 'delay_us'");
-      return ESP_FAIL;
-    }
-    /* 0 is always accepted, so a delay can be cleared on any layout. */
-    if (dly->valueint != 0 && !audio_output_delay_supported()) {
-      cJSON_Delete(json);
-      httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
-                          "This layout cannot delay one output on its own");
       return ESP_FAIL;
     }
     if (audio_output_set_delay_us(oc->valueint, (uint32_t)dly->valueint) !=
@@ -3355,7 +1468,7 @@ static esp_err_t bq_post_handler(httpd_req_t *req) {
       return ESP_FAIL;
     }
 
-    tas58xx_bq_t chain[EQB_SLOTS];
+    bq_t chain[EQB_SLOTS];
     for (int i = 0; i < EQB_SLOTS; i++) {
       if (!bq_from_json(cJSON_GetArrayItem(filters, i), &chain[i])) {
         cJSON_Delete(json);
@@ -3384,20 +1497,13 @@ static esp_err_t bq_post_handler(httpd_req_t *req) {
   }
 
   cJSON_Delete(json);
-  /* The preamp follows every change, so hand it back for the page to show. */
-  char resp[48] = "{\"success\":true}";
-  float preamp_db;
-  if (eqb_preamp_db(&preamp_db)) {
-    snprintf(resp, sizeof(resp), "{\"success\":true,\"preamp_db\":%.1f}",
-             (double)preamp_db);
-  }
   httpd_resp_set_type(req, "application/json");
-  httpd_resp_sendstr(req, resp);
+  httpd_resp_sendstr(req, "{\"success\":true,\"preamp_db\":0}");
   return ESP_OK;
 }
 
-/* Chain edits stay in RAM until committed, matching the hybrid-flow pages:
- * a tuning can be auditioned and walked away from by rebooting. */
+/* Chain edits stay in RAM until committed: a tuning can be auditioned and
+ * walked away from by rebooting. */
 static esp_err_t bq_commit_handler(httpd_req_t *req) {
   if (eqb_commit() != ESP_OK) {
     httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Write failed");
@@ -3418,121 +1524,6 @@ static esp_err_t bq_revert_handler(httpd_req_t *req) {
   return ESP_OK;
 }
 
-#ifdef CONFIG_DAC_TAS58XX
-static void add_block_hex(cJSON *arr,
-                          const uint8_t block[TAS58XX_BQ_COEFF_BYTES]) {
-  char hex[TAS58XX_BQ_COEFF_BYTES * 2 + 1];
-  for (int i = 0; i < TAS58XX_BQ_COEFF_BYTES; i++) {
-    snprintf(&hex[i * 2], 3, "%02x", block[i]);
-  }
-  cJSON_AddItemToArray(arr, cJSON_CreateString(hex));
-}
-
-/* A DSP word as the chip holds it, and its value at @p frac_bits. */
-static void add_coeff(cJSON *obj, const char *name, int32_t raw,
-                      int frac_bits) {
-  cJSON *c = cJSON_AddObjectToObject(obj, name);
-  char hex[9];
-  snprintf(hex, sizeof(hex), "%08lx", (unsigned long)(uint32_t)raw);
-  cJSON_AddStringToObject(c, "raw", hex);
-  const double v = ldexp((double)raw, -frac_bits);
-  cJSON_AddNumberToObject(c, "value", v);
-  if (v > 0.0) {
-    cJSON_AddNumberToObject(c, "db", 20.0 * log10(v));
-  }
-}
-
-/* The amplifier's limiter and clipper, which the driver leaves as it finds
- * them. Only the TAS5805M's map is known here. */
-static void add_limits(cJSON *amp, int dev) {
-  tas58xx_limit_readback_t lim;
-  if (dac_tas58xx_limit_readback(dev, &lim) != ESP_OK) {
-    return;
-  }
-  /* TI's note lists Enable as non-zero yet calls the AGL off by default, so
-   * the flag is shown as read rather than as on or off. */
-  cJSON *agl = cJSON_AddObjectToObject(amp, "agl");
-  add_coeff(agl, "enable", lim.agl_enable, 31);
-  add_coeff(agl, "threshold", lim.agl_threshold, 31);
-  add_coeff(agl, "attack", lim.agl_attack, 31);
-  add_coeff(agl, "release", lim.agl_release, 31);
-  add_coeff(agl, "alpha", lim.agl_alpha, 31);
-  add_coeff(agl, "omega", lim.agl_omega, 31);
-  cJSON *clip = cJSON_AddObjectToObject(amp, "clipper");
-  add_coeff(clip, "thd_boost", lim.thd_boost, 23);
-  add_coeff(clip, "fine_volume_l", lim.fine_vol[0], 30);
-  add_coeff(clip, "fine_volume_r", lim.fine_vol[1], 30);
-}
-
-/* Each section as designed next to what the part's coefficient RAM holds, so
- * a chain can be checked end to end. A mismatch only means something while
- * the amplifier is playing, which is when the chain is written. */
-static esp_err_t bq_readback_handler(httpd_req_t *req) {
-  static const char *const states[] = {"deep sleep", "sleep", "hi-z", "play"};
-  tas58xx_bq_readback_t *rb = malloc(sizeof(*rb));
-  if (!rb) {
-    httpd_resp_send_500(req);
-    return ESP_FAIL;
-  }
-
-  cJSON *json = cJSON_CreateObject();
-  int total = 0;
-  bool ok = true;
-  cJSON *amps = cJSON_AddArrayToObject(json, "amps");
-  for (int d = 0; d < eqb_devices() && ok; d++) {
-    cJSON *amp = cJSON_CreateObject();
-    cJSON_AddNumberToObject(amp, "index", d);
-    cJSON *chans = cJSON_AddArrayToObject(amp, "channels");
-    for (int c = 0; c < EQB_CHANNELS && ok; c++) {
-      if (dac_tas58xx_bq_readback(d, c, rb) != ESP_OK) {
-        ok = false;
-        break;
-      }
-      if (c == 0) {
-        cJSON_AddStringToObject(amp, "state", states[rb->ctrl2 & 0x03]);
-        cJSON_AddBoolToObject(amp, "muted", (rb->ctrl2 & 0x08) != 0);
-        cJSON_AddBoolToObject(amp, "eq_bypassed", rb->eq_bypassed);
-        cJSON_AddNumberToObject(amp, "rate", rb->design_rate_hz);
-        add_limits(amp, d);
-      }
-      cJSON *ch = cJSON_CreateObject();
-      cJSON *mismatched = cJSON_AddArrayToObject(ch, "mismatched");
-      cJSON *expected = cJSON_AddArrayToObject(ch, "expected");
-      cJSON *actual = cJSON_AddArrayToObject(ch, "actual");
-      for (int i = 0; i < EQB_SLOTS; i++) {
-        add_block_hex(expected, rb->expected[i]);
-        add_block_hex(actual, rb->actual[i]);
-        if (memcmp(rb->expected[i], rb->actual[i], TAS58XX_BQ_COEFF_BYTES)) {
-          cJSON_AddItemToArray(mismatched, cJSON_CreateNumber(i));
-          total++;
-        }
-      }
-      cJSON_AddItemToArray(chans, ch);
-    }
-    cJSON_AddItemToArray(amps, amp);
-  }
-  free(rb);
-  cJSON_AddBoolToObject(json, "success", ok);
-  cJSON_AddNumberToObject(json, "mismatches", total);
-
-  char *json_str = cJSON_PrintUnformatted(json);
-  cJSON_Delete(json);
-  if (!json_str) {
-    httpd_resp_send_500(req);
-    return ESP_FAIL;
-  }
-  httpd_resp_set_type(req, "application/json");
-  if (!ok) {
-    httpd_resp_set_status(req, HTTPD_500);
-  }
-  httpd_resp_send(req, json_str, HTTPD_RESP_USE_STRLEN);
-  free(json_str);
-  return ESP_OK;
-}
-#endif
-
-#endif /* HAS_BQ_API */
-
 esp_err_t web_server_start(uint16_t port) {
   if (s_server) {
     ESP_LOGW(TAG, "Web server already running");
@@ -3541,9 +1532,8 @@ esp_err_t web_server_start(uint16_t port) {
 
   httpd_config_t config = HTTPD_DEFAULT_CONFIG();
   config.server_port = port;
-#if defined(CONFIG_BT_ENABLED) && !defined(CONFIG_LE_AUDIO_BIS)
-  // Bluedroid (A2DP on the ESP32) leaves fewer lwIP sockets; the bare BLE
-  // controller the Auracast receiver uses costs none.
+#ifdef CONFIG_BT_ENABLED
+  // Bluedroid (A2DP) leaves fewer lwIP sockets.
   config.max_open_sockets = 2;   // BT: tighter socket budget (LWIP 12)
   config.send_wait_timeout = 10; // BT/WiFi coexistence slows TCP drain
 #else
@@ -3564,29 +1554,7 @@ esp_err_t web_server_start(uint16_t port) {
   // reuse.  Without this, opening the config page evicts the audio session.
   config.max_open_sockets += 2;
 #endif
-#ifdef CONFIG_AURACAST_SINK
-  config.max_uri_handlers += 3; // auracast get/post + sources
-#endif
-#ifdef DAC_HAS_SUB_OFFSET
-  config.max_uri_handlers += 2; // sub level get/post
-#endif
-#ifdef DAC_HAS_CH_TRIM
-  config.max_uri_handlers += 2; // per-channel level get/post
-#endif
-#ifdef CONFIG_DAC_TAS58XX
-  // primary + dual DAC wiring and digital gain, get/post each, and the
-  // biquad readback
-  config.max_uri_handlers += 7;
-#endif
-#ifdef HAS_BQ_API
   config.max_uri_handlers += 5; // biquad page + get/post/commit/revert
-#endif
-#ifdef CONFIG_HUSB238A
-  config.max_uri_handlers += 2; // USB-PD supply get/post
-#endif
-#ifdef CONFIG_DAC_TAS57XX
-  config.max_uri_handlers += 11; // tuning page + HF1/HF3 get/post/commit/revert
-#endif
   config.max_resp_headers = 8;
 #ifdef CONFIG_SENDSPIN_OPUS
   /* libopus keeps its CELT scratch on the stack: measured peak is 11.7 KB at
@@ -3650,17 +1618,6 @@ esp_err_t web_server_start(uint16_t port) {
                                  .handler = device_name_handler};
   register_uri(&device_name_uri);
 
-  httpd_uri_t led_brightness_get_uri = {.uri = "/api/led/brightness",
-                                        .method = HTTP_GET,
-                                        .handler = led_brightness_get_handler};
-  register_uri(&led_brightness_get_uri);
-
-  httpd_uri_t led_brightness_post_uri = {.uri = "/api/led/brightness",
-                                         .method = HTTP_POST,
-                                         .handler =
-                                             led_brightness_post_handler};
-  register_uri(&led_brightness_post_uri);
-
   httpd_uri_t channel_mode_get_uri = {.uri = "/api/audio/channel",
                                       .method = HTTP_GET,
                                       .handler = channel_mode_get_handler};
@@ -3681,74 +1638,6 @@ esp_err_t web_server_start(uint16_t port) {
                                  .handler = volume_post_handler};
   register_uri(&volume_post_uri);
 
-#ifdef DAC_HAS_SUB_OFFSET
-  httpd_uri_t sub_offset_get_uri = {.uri = "/api/audio/sub",
-                                    .method = HTTP_GET,
-                                    .handler = sub_offset_get_handler};
-  register_uri(&sub_offset_get_uri);
-
-  httpd_uri_t sub_offset_post_uri = {.uri = "/api/audio/sub",
-                                     .method = HTTP_POST,
-                                     .handler = sub_offset_post_handler};
-  register_uri(&sub_offset_post_uri);
-#endif
-
-#ifdef DAC_HAS_CH_TRIM
-  httpd_uri_t ch_trim_get_uri = {.uri = "/api/audio/channels",
-                                 .method = HTTP_GET,
-                                 .handler = ch_trim_get_handler};
-  register_uri(&ch_trim_get_uri);
-
-  httpd_uri_t ch_trim_post_uri = {.uri = "/api/audio/channels",
-                                  .method = HTTP_POST,
-                                  .handler = ch_trim_post_handler};
-  register_uri(&ch_trim_post_uri);
-#endif
-
-#ifdef CONFIG_DAC_TAS58XX
-  httpd_uri_t pbtl_get_uri = {.uri = "/api/audio/pbtl",
-                              .method = HTTP_GET,
-                              .handler = pbtl_get_handler};
-  register_uri(&pbtl_get_uri);
-
-  httpd_uri_t pbtl_post_uri = {.uri = "/api/audio/pbtl",
-                               .method = HTTP_POST,
-                               .handler = pbtl_post_handler};
-  register_uri(&pbtl_post_uri);
-
-  httpd_uri_t dual_mode_get_uri = {.uri = "/api/audio/dual",
-                                   .method = HTTP_GET,
-                                   .handler = dual_mode_get_handler};
-  register_uri(&dual_mode_get_uri);
-
-  httpd_uri_t dual_mode_post_uri = {.uri = "/api/audio/dual",
-                                    .method = HTTP_POST,
-                                    .handler = dual_mode_post_handler};
-  register_uri(&dual_mode_post_uri);
-
-  httpd_uri_t digital_gain_get_uri = {.uri = "/api/audio/digital-gain",
-                                      .method = HTTP_GET,
-                                      .handler = digital_gain_get_handler};
-  register_uri(&digital_gain_get_uri);
-
-  httpd_uri_t digital_gain_post_uri = {.uri = "/api/audio/digital-gain",
-                                       .method = HTTP_POST,
-                                       .handler = digital_gain_post_handler};
-  register_uri(&digital_gain_post_uri);
-#endif
-
-#ifdef CONFIG_HUSB238A
-  httpd_uri_t usb_pd_get_uri = {.uri = "/api/power/usb-pd",
-                                .method = HTTP_GET,
-                                .handler = usb_pd_get_handler};
-  register_uri(&usb_pd_get_uri);
-
-  httpd_uri_t usb_pd_post_uri = {.uri = "/api/power/usb-pd",
-                                 .method = HTTP_POST,
-                                 .handler = usb_pd_post_handler};
-  register_uri(&usb_pd_post_uri);
-#endif
-
   httpd_uri_t airplay_mode_get_uri = {.uri = "/api/airplay/mode",
                                       .method = HTTP_GET,
                                       .handler = airplay_mode_get_handler};
@@ -3758,16 +1647,6 @@ esp_err_t web_server_start(uint16_t port) {
                                        .method = HTTP_POST,
                                        .handler = airplay_mode_post_handler};
   register_uri(&airplay_mode_post_uri);
-
-  httpd_uri_t ota_uri = {.uri = "/api/ota/update",
-                         .method = HTTP_POST,
-                         .handler = ota_update_handler};
-  register_uri(&ota_uri);
-
-  httpd_uri_t metadata_uri = {.uri = "/api/metadata",
-                              .method = HTTP_POST,
-                              .handler = metadata_post_handler};
-  register_uri(&metadata_uri);
 
   httpd_uri_t status_uri = {
       .uri = "/api/status", .method = HTTP_GET, .handler = status_handler};
@@ -3806,40 +1685,7 @@ esp_err_t web_server_start(uint16_t port) {
   register_uri(&sendspin_reset_identity_uri);
 #endif
 
-#ifdef CONFIG_AURACAST_SINK
-  httpd_uri_t auracast_get_uri = {.uri = "/api/auracast",
-                                  .method = HTTP_GET,
-                                  .handler = auracast_get_handler};
-  register_uri(&auracast_get_uri);
-  httpd_uri_t auracast_post_uri = {.uri = "/api/auracast",
-                                   .method = HTTP_POST,
-                                   .handler = auracast_post_handler};
-  register_uri(&auracast_post_uri);
-  httpd_uri_t auracast_sources_uri = {.uri = "/api/auracast/sources",
-                                      .method = HTTP_GET,
-                                      .handler = auracast_sources_handler};
-  register_uri(&auracast_sources_uri);
-#endif
-
   // File management API
-  httpd_uri_t fs_upload_uri = {.uri = "/api/fs/upload",
-                               .method = HTTP_POST,
-                               .handler = fs_upload_handler};
-  register_uri(&fs_upload_uri);
-
-  httpd_uri_t fs_delete_uri = {.uri = "/api/fs/delete",
-                               .method = HTTP_POST,
-                               .handler = fs_delete_handler};
-  register_uri(&fs_delete_uri);
-
-  httpd_uri_t fs_list_uri = {
-      .uri = "/api/fs/list", .method = HTTP_GET, .handler = fs_list_handler};
-  register_uri(&fs_list_uri);
-
-  httpd_uri_t fs_download_uri = {.uri = "/api/fs/download",
-                                 .method = HTTP_GET,
-                                 .handler = fs_download_handler};
-  register_uri(&fs_download_uri);
 
   // Captive portal detection endpoints
   // Apple iOS/macOS
@@ -3867,7 +1713,6 @@ esp_err_t web_server_start(uint16_t port) {
   windows_captive.uri = "/redirect";
   register_uri(&windows_captive);
 
-#ifdef HAS_BQ_API
   httpd_uri_t bq_page_uri = {
       .uri = "/bq", .method = HTTP_GET, .handler = bq_page_handler};
   register_uri(&bq_page_uri);
@@ -3889,66 +1734,6 @@ esp_err_t web_server_start(uint16_t port) {
                                .method = HTTP_POST,
                                .handler = bq_revert_handler};
   register_uri(&bq_revert_uri);
-
-#ifdef CONFIG_DAC_TAS58XX
-  httpd_uri_t bq_readback_uri = {.uri = "/api/bq/readback",
-                                 .method = HTTP_GET,
-                                 .handler = bq_readback_handler};
-  register_uri(&bq_readback_uri);
-#endif
-#endif
-
-#ifdef CONFIG_DAC_TAS57XX
-  httpd_uri_t hf_page_uri = {
-      .uri = "/hf", .method = HTTP_GET, .handler = hf_page_handler};
-  register_uri(&hf_page_uri);
-
-  httpd_uri_t hf1_get_uri = {
-      .uri = "/api/hf1", .method = HTTP_GET, .handler = hf1_get_handler};
-  register_uri(&hf1_get_uri);
-
-  httpd_uri_t hf1_post_uri = {
-      .uri = "/api/hf1", .method = HTTP_POST, .handler = hf1_post_handler};
-  register_uri(&hf1_post_uri);
-
-  httpd_uri_t hf1_commit_uri = {.uri = "/api/hf1/commit",
-                                .method = HTTP_POST,
-                                .handler = hf1_commit_handler};
-  register_uri(&hf1_commit_uri);
-
-  httpd_uri_t hf1_revert_uri = {.uri = "/api/hf1/revert",
-                                .method = HTTP_POST,
-                                .handler = hf1_revert_handler};
-  register_uri(&hf1_revert_uri);
-
-  httpd_uri_t hf3_get_uri = {
-      .uri = "/api/hf3", .method = HTTP_GET, .handler = hf3_get_handler};
-  register_uri(&hf3_get_uri);
-
-  httpd_uri_t hf3_post_uri = {
-      .uri = "/api/hf3", .method = HTTP_POST, .handler = hf3_post_handler};
-  register_uri(&hf3_post_uri);
-
-  httpd_uri_t hf3_commit_uri = {.uri = "/api/hf3/commit",
-                                .method = HTTP_POST,
-                                .handler = hf3_commit_handler};
-  register_uri(&hf3_commit_uri);
-
-  httpd_uri_t hf3_revert_uri = {.uri = "/api/hf3/revert",
-                                .method = HTTP_POST,
-                                .handler = hf3_revert_handler};
-  register_uri(&hf3_revert_uri);
-
-  httpd_uri_t hf_flow_get_uri = {.uri = "/api/hf/flow",
-                                 .method = HTTP_GET,
-                                 .handler = hf_flow_get_handler};
-  register_uri(&hf_flow_get_uri);
-
-  httpd_uri_t hf_flow_post_uri = {.uri = "/api/hf/flow",
-                                  .method = HTTP_POST,
-                                  .handler = hf_flow_post_handler};
-  register_uri(&hf_flow_post_uri);
-#endif
 
 #ifdef CONFIG_BOARD_TEST_HOOKS
   httpd_uri_t test_action_uri = {.uri = "/api/test/action",

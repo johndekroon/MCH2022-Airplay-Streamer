@@ -3,10 +3,8 @@
 
 /* Host tests for main/audio/audio_eq.c: the audio path against a
  * double-precision direct-form reference built from the same designer,
- * boosts at full level on a plain DAC, the A/B switch's anti-clipping preamp
- * against a dense search, and edits that must not restart the filters or
- * step the level. Run once per way the EQ can start: plain, and with "blank"
- * as audio_eq_init_blank(). */
+ * boosts at full level, and edits that must not restart the filters or step
+ * the level. */
 
 #include "audio_eq.h"
 
@@ -77,35 +75,35 @@ static void process(int16_t *buf, size_t frames) {
   }
 }
 
-static void chain_flat(tas58xx_bq_t chain[AUDIO_EQ_SLOTS]) {
+static void chain_flat(bq_t chain[AUDIO_EQ_SLOTS]) {
   for (int i = 0; i < AUDIO_EQ_SLOTS; i++) {
-    tas58xx_bq_init_bypass(&chain[i]);
+    bq_init_bypass(&chain[i]);
   }
 }
 
-static tas58xx_bq_t peak(float f, float q, float gain_db) {
-  tas58xx_bq_t bq;
-  tas58xx_bq_init_bypass(&bq);
-  bq.type = TAS58XX_BQ_PEAKING_Q;
+static bq_t peak(float f, float q, float gain_db) {
+  bq_t bq;
+  bq_init_bypass(&bq);
+  bq.type = BQ_PEAKING_Q;
   bq.freq_hz = f;
   bq.q = q;
   bq.gain_db = gain_db;
   return bq;
 }
 
-static tas58xx_bq_t highpass(float f) {
-  tas58xx_bq_t bq;
-  tas58xx_bq_init_bypass(&bq);
-  bq.type = TAS58XX_BQ_HIGHPASS;
-  bq.sub = TAS58XX_BQ_SUB_BUTTERWORTH_2;
+static bq_t highpass(float f) {
+  bq_t bq;
+  bq_init_bypass(&bq);
+  bq.type = BQ_HIGHPASS;
+  bq.sub = BQ_SUB_BUTTERWORTH_2;
   bq.freq_hz = f;
   bq.q = 0.7071f;
   return bq;
 }
 
-static tas58xx_bq_t lowpass(float f) {
-  tas58xx_bq_t bq = highpass(f);
-  bq.type = TAS58XX_BQ_LOWPASS;
+static bq_t lowpass(float f) {
+  bq_t bq = highpass(f);
+  bq.type = BQ_LOWPASS;
   return bq;
 }
 
@@ -113,7 +111,7 @@ static tas58xx_bq_t lowpass(float f) {
  * chain drops them all, so the next chain starts its sections from zero),
  * and any level glide run out. */
 static void reset(uint32_t rate) {
-  tas58xx_bq_t flat[AUDIO_EQ_SLOTS];
+  bq_t flat[AUDIO_EQ_SLOTS];
   chain_flat(flat);
   audio_eq_set_rate(rate);
   audio_eq_set_ganged(true);
@@ -157,12 +155,12 @@ typedef struct {
   int n;
 } ref_t;
 
-static void ref_init(ref_t *r, const tas58xx_bq_t chain[AUDIO_EQ_SLOTS],
+static void ref_init(ref_t *r, const bq_t chain[AUDIO_EQ_SLOTS],
                      double fs) {
   memset(r, 0, sizeof(*r));
   for (int i = 0; i < AUDIO_EQ_SLOTS; i++) {
-    if (chain[i].type != TAS58XX_BQ_BYPASS) {
-      tas58xx_bq_design(&chain[i], fs, r->c[r->n++]);
+    if (chain[i].type != BQ_BYPASS) {
+      bq_design(&chain[i], fs, r->c[r->n++]);
     }
   }
 }
@@ -185,36 +183,6 @@ static double clip16(double x) {
   return x > 32767.0 ? 32767.0 : (x < -32768.0 ? -32768.0 : x);
 }
 
-/* Response of the designed chain in double, the slow and obvious way. */
-static double ref_mag2(const ref_t *r, double f, double fs) {
-  double w = 2 * M_PI * f / fs;
-  double mag2 = 1.0;
-  for (int s = 0; s < r->n; s++) {
-    const double *c = r->c[s];
-    double nr = c[0] + c[1] * cos(w) + c[2] * cos(2 * w);
-    double ni = -(c[1] * sin(w) + c[2] * sin(2 * w));
-    double dr = 1.0 - c[3] * cos(w) - c[4] * cos(2 * w);
-    double di = c[3] * sin(w) + c[4] * sin(2 * w);
-    mag2 *= (nr * nr + ni * ni) / (dr * dr + di * di);
-  }
-  return mag2;
-}
-
-static double ref_peak_db(const tas58xx_bq_t chain[AUDIO_EQ_SLOTS], double fs) {
-  ref_t r;
-  ref_init(&r, chain, fs);
-  double f_hi = fs / 2 < 20000 ? fs / 2 * 0.99 : 20000;
-  double peak = 0.0;
-  for (int p = 0; p < 200000; p++) {
-    double f = 20.0 * pow(f_hi / 20.0, p / 199999.0);
-    double m = ref_mag2(&r, f, fs);
-    if (m > peak) {
-      peak = m;
-    }
-  }
-  return 10 * log10(peak);
-}
-
 /* ---------- tests ---------- */
 
 static void test_flat_is_bit_exact(void) {
@@ -229,7 +197,7 @@ static void test_flat_is_bit_exact(void) {
 /* Output against the double reference, level included: after the settle
  * time the only difference should be rounding. */
 static void check_against_reference(const char *name,
-                                    const tas58xx_bq_t chain[AUDIO_EQ_SLOTS],
+                                    const bq_t chain[AUDIO_EQ_SLOTS],
                                     uint32_t rate) {
   reset(rate);
   if (audio_eq_set_chain(0, chain) != ESP_OK) {
@@ -242,7 +210,6 @@ static void check_against_reference(const char *name,
   memcpy(s_out, s_in, frames * 4);
   process(s_out, frames);
 
-  double pre = pow(10.0, audio_eq_get_preamp_db() / 20.0);
   ref_t r[2];
   ref_init(&r[0], chain, rate);
   ref_init(&r[1], chain, rate);
@@ -250,7 +217,7 @@ static void check_against_reference(const char *name,
   long count = 0;
   for (size_t i = 0; i < frames; i++) {
     for (int ch = 0; ch < 2; ch++) {
-      double y = clip16(ref_step(&r[ch], s_in[2 * i + ch] * pre));
+      double y = clip16(ref_step(&r[ch], s_in[2 * i + ch]));
       double e = s_out[2 * i + ch] - y;
       if (i >= settle) {
         e2 += e * e;
@@ -260,8 +227,8 @@ static void check_against_reference(const char *name,
     }
   }
   double rms = sqrt(e2 / (double)count);
-  printf("  %-34s %5u Hz  preamp %6.2f dB  err rms %.3f max %.2f LSB\n", name,
-         (unsigned)rate, audio_eq_get_preamp_db(), rms, emax);
+  printf("  %-34s %5u Hz  err rms %.3f max %.2f LSB\n", name, (unsigned)rate,
+         rms, emax);
   CHECK(rms < 0.40 && emax < 3.0, "%s at %u Hz off the reference", name,
         (unsigned)rate);
 }
@@ -279,8 +246,7 @@ static void test_float_output(void) {
   signal_mix(frames, rate, 3);
   CHECK(!audio_eq_process_float(s_in, outf, BLOCK), "flat chain filtered");
 
-  /* A hard-clipped bass under a +12 dB shelf. The preamp holds every sine at
-   * or below full scale, but this square-ish wave comes out over it. */
+  /* A hard-clipped bass under a +12 dB shelf comes out over full scale. */
   for (size_t i = 0; i < frames; i++) {
     double v = 2.0 * sin(2 * M_PI * 50 * (double)i / rate);
     int16_t x = v >= 1.0    ? 32767
@@ -289,14 +255,14 @@ static void test_float_output(void) {
     s_in[2 * i] = x;
     s_in[2 * i + 1] = x;
   }
-  tas58xx_bq_t chain[AUDIO_EQ_SLOTS];
+  bq_t chain[AUDIO_EQ_SLOTS];
   chain_flat(chain);
-  chain[0].type = TAS58XX_BQ_BASS_SHELF;
+  chain[0].type = BQ_BASS_SHELF;
   chain[0].freq_hz = 85.0f;
   chain[0].gain_db = 12.0f;
   static int16_t silence[24000 * 2];
 
-  /* Both runs start from the same state, with the preamp's glide run out. */
+  /* Both runs start from the same state, with the level's glide run out. */
   reset(rate);
   CHECK(audio_eq_set_chain(0, chain) == ESP_OK, "shelf rejected");
   process(silence, 24000);
@@ -333,32 +299,32 @@ static void test_float_output(void) {
 
 static void test_matches_reference(void) {
   printf("every filter type matches a double-precision reference\n");
-  static const char *names[TAS58XX_BQ_TYPE_COUNT] = {
+  static const char *names[BQ_TYPE_COUNT] = {
       "bypass",       "peak Q",      "peak BW",  "bass shelf",
       "treble shelf", "lowpass",     "highpass", "bandpass",
       "notch",        "phase shift", "custom"};
   static const uint32_t rates[] = {32000, 44100, 48000};
   for (size_t r = 0; r < sizeof(rates) / sizeof(rates[0]); r++) {
-    for (int t = 1; t < TAS58XX_BQ_TYPE_COUNT; t++) {
-      int subs = (t == TAS58XX_BQ_LOWPASS || t == TAS58XX_BQ_HIGHPASS)
-                     ? TAS58XX_BQ_SUB_COUNT
+    for (int t = 1; t < BQ_TYPE_COUNT; t++) {
+      int subs = (t == BQ_LOWPASS || t == BQ_HIGHPASS)
+                     ? BQ_SUB_COUNT
                      : 1;
       for (int sub = 0; sub < subs; sub++) {
-        tas58xx_bq_t chain[AUDIO_EQ_SLOTS];
+        bq_t chain[AUDIO_EQ_SLOTS];
         chain_flat(chain);
         chain[0].type = t;
         chain[0].sub = sub;
-        chain[0].freq_hz = t == TAS58XX_BQ_TREBLE_SHELF ? 6000.0f
-                           : t == TAS58XX_BQ_LOWPASS    ? 2000.0f
+        chain[0].freq_hz = t == BQ_TREBLE_SHELF ? 6000.0f
+                           : t == BQ_LOWPASS    ? 2000.0f
                                                         : 40.0f;
         chain[0].q = 2.0f;
         chain[0].bandwidth_hz = 20.0f;
         chain[0].gain_db = 12.0f;
         chain[0].ripple_db = 1.0f;
-        if (t == TAS58XX_BQ_CUSTOM) {
-          tas58xx_bq_t p = peak(40.0f, 2.0f, 12.0f);
+        if (t == BQ_CUSTOM) {
+          bq_t p = peak(40.0f, 2.0f, 12.0f);
           double c[5];
-          tas58xx_bq_design(&p, rates[r], c);
+          bq_design(&p, rates[r], c);
           for (int k = 0; k < 5; k++) {
             chain[0].coeff[k] = (float)c[k];
           }
@@ -369,7 +335,7 @@ static void test_matches_reference(void) {
         check_against_reference(name, chain, rates[r]);
       }
     }
-    tas58xx_bq_t chain[AUDIO_EQ_SLOTS];
+    bq_t chain[AUDIO_EQ_SLOTS];
     for (int i = 0; i < AUDIO_EQ_SLOTS; i++) {
       chain[i] = peak(25.0f * powf(2.0f, i * 0.7f), 1.4f, i % 2 ? -9 : 9);
     }
@@ -378,86 +344,18 @@ static void test_matches_reference(void) {
   }
 }
 
-/* The preamp must cover the true peak (to within 0.05 dB) without taking
- * off much more than it needs. */
-static void check_preamp(const char *name,
-                         const tas58xx_bq_t chain[AUDIO_EQ_SLOTS],
-                         uint32_t rate) {
-  reset(rate);
-  CHECK(audio_eq_set_chain(0, chain) == ESP_OK, "%s rejected", name);
-  double want = -fmax(ref_peak_db(chain, rate), 0.0);
-  double got = audio_eq_get_preamp_db();
-  printf("  %-34s %5u Hz  preamp %7.3f dB, true peak %7.3f dB\n", name,
-         (unsigned)rate, got, -want);
-  CHECK(got <= want + 0.05 && got >= want - 0.2,
-        "%s: preamp %.3f dB for a %.3f dB peak", name, got, -want);
-}
-
-static void test_preamp_covers_peak(void) {
-  printf("preamp covers the peak of the summed response\n");
-  static const uint32_t rates[] = {44100, 48000};
-  for (size_t r = 0; r < 2; r++) {
-    tas58xx_bq_t chain[AUDIO_EQ_SLOTS];
-
-    chain_flat(chain);
-    chain[0] = peak(1000.0f, 1.0f, 6.0f);
-    check_preamp("one broad peak", chain, rates[r]);
-
-    /* Narrow enough to fall between grid points. */
-    chain_flat(chain);
-    chain[0] = peak(1234.5f, 20.0f, 20.0f);
-    check_preamp("one Q=20 peak", chain, rates[r]);
-
-    chain_flat(chain);
-    chain[0] = peak(100.0f, 0.7f, 6.0f);
-    chain[1] = peak(140.0f, 0.7f, 6.0f);
-    chain[2] = peak(200.0f, 0.7f, 6.0f);
-    check_preamp("three overlapping peaks", chain, rates[r]);
-
-    chain_flat(chain);
-    chain[0] = peak(3000.0f, 1.0f, -12.0f);
-    check_preamp("cut only", chain, rates[r]);
-
-    chain_flat(chain);
-    chain[0].type = TAS58XX_BQ_BASS_SHELF;
-    chain[0].freq_hz = 80.0f;
-    chain[0].gain_db = 10.0f;
-    chain[1] = peak(9000.0f, 8.0f, 12.0f);
-    chain[2] = highpass(30.0f);
-    check_preamp("shelf + narrow peak + HPF", chain, rates[r]);
-  }
-
-  /* Trims come off the peak before the preamp is worked out. */
-  tas58xx_bq_t chain[AUDIO_EQ_SLOTS];
-  chain_flat(chain);
-  chain[0] = peak(1000.0f, 1.0f, 6.0f);
-  reset(48000);
-  audio_eq_set_chain(0, chain);
-  audio_eq_set_trim_db(0, -4.0f);
-  audio_eq_set_trim_db(1, -4.0f);
-  CHECK(fabs(audio_eq_get_preamp_db() + 2.0) < 0.05,
-        "preamp %.3f dB with 6 dB boost and -4 dB trims",
-        audio_eq_get_preamp_db());
-  audio_eq_set_mute(0, true);
-  audio_eq_set_mute(1, true);
-  CHECK(audio_eq_get_preamp_db() == 0.0f, "preamp %.3f dB with both muted",
-        audio_eq_get_preamp_db());
-}
-
-/* A plain DAC's EQ turns nothing down: a +6 dB peak lifts a -3 dBFS sine at
+/* The EQ turns nothing down: a +6 dB peak lifts a -3 dBFS sine at
  * its centre to +3 dBFS, past full scale, for the volume to deal with. */
 static void test_boosts_at_full_level(void) {
   printf("boosts play at full level\n");
   static float outf[MAX_FRAMES * 2];
   const uint32_t rate = 48000;
   const size_t frames = SECONDS(rate, 1);
-  tas58xx_bq_t chain[AUDIO_EQ_SLOTS];
+  bq_t chain[AUDIO_EQ_SLOTS];
   chain_flat(chain);
   chain[0] = peak(1000.0f, 1.0f, 6.0f);
   reset(rate);
   CHECK(audio_eq_set_chain(0, chain) == ESP_OK, "peak rejected");
-  CHECK(audio_eq_get_preamp_db() == 0.0f, "preamp %.2f dB",
-        audio_eq_get_preamp_db());
 
   const double amp = 32767.0 * pow(10.0, -3.0 / 20.0);
   for (size_t i = 0; i < frames; i++) {
@@ -479,27 +377,6 @@ static void test_boosts_at_full_level(void) {
   CHECK(fabs(db - 3.0) < 0.1, "peak %+.2f dBFS, expected +3", db);
 }
 
-static void test_rate_follows_clock(void) {
-  printf("design follows the clock, cached or not\n");
-  tas58xx_bq_t chain[AUDIO_EQ_SLOTS];
-  chain_flat(chain);
-  chain[0] = peak(15000.0f, 4.0f, 9.0f);
-  reset(48000);
-  audio_eq_set_chain(0, chain);
-  float at48 = audio_eq_get_preamp_db();
-  audio_eq_set_rate(44100);
-  float at44 = audio_eq_get_preamp_db();
-  audio_eq_set_rate(32000);
-  float at32 = audio_eq_get_preamp_db();
-  audio_eq_set_rate(48000);
-  CHECK(audio_eq_get_rate() == 48000, "rate %u", (unsigned)audio_eq_get_rate());
-  CHECK(audio_eq_get_preamp_db() == at48, "48 kHz preamp changed on return");
-  CHECK(fabs(at48 + 9.0) < 0.1 && fabs(at44 + 9.0) < 0.1,
-        "preamp %.2f / %.2f dB at 48 / 44.1 kHz", at48, at44);
-  /* 15 kHz is past the designer's margin at 32 kHz: clamped, still boosts. */
-  CHECK(at32 < 0.0f, "preamp %.2f dB at 32 kHz", at32);
-}
-
 /* The largest gap between a filter's output and its steady state once an
  * edit has gone in at @p at. */
 static double deviation_after(const int16_t *out, ref_t *steady, size_t frames,
@@ -518,12 +395,12 @@ static void test_edits_keep_state(void) {
   printf("edits carry the filters' state across\n");
   const size_t frames = SECONDS(48000, 1);
   const size_t at = SECONDS(48000, 0.5);
-  tas58xx_bq_t before[AUDIO_EQ_SLOTS], after[AUDIO_EQ_SLOTS];
+  bq_t before[AUDIO_EQ_SLOTS], after[AUDIO_EQ_SLOTS];
   chain_flat(before);
   before[0] = highpass(150.0f);
   before[7] = peak(5000.0f, 1.0f, -3.0f);
   memcpy(after, before, sizeof(after));
-  after[7].gain_db = -4.0f; /* retune one section, cut only: no preamp */
+  after[7].gain_db = -4.0f; /* retune one section */
 
   /* A 200 Hz tone sits where a restarted high-pass rings the longest. */
   signal_sine(frames, 48000, 200.0, 12000.0);
@@ -630,7 +507,7 @@ static void test_levels_glide(void) {
 static void test_silence_rests(void) {
   printf("silence rings the filters out and leaves them at rest\n");
   const uint32_t rate = 48000;
-  tas58xx_bq_t chain[AUDIO_EQ_SLOTS];
+  bq_t chain[AUDIO_EQ_SLOTS];
   chain_flat(chain);
   chain[0] = highpass(30.0f);
   chain[1] = peak(60.0f, 4.0f, 9.0f);
@@ -662,12 +539,11 @@ static void test_silence_rests(void) {
   signal_mix(frames, rate, 4);
   memcpy(s_out, s_in, frames * 4);
   process(s_out, frames);
-  double pre = pow(10.0, audio_eq_get_preamp_db() / 20.0);
   ref_t r;
   ref_init(&r, chain, rate);
   double emax = 0;
   for (size_t i = 0; i < frames; i++) {
-    double y = clip16(ref_step(&r, s_in[2 * i] * pre));
+    double y = clip16(ref_step(&r, s_in[2 * i]));
     emax = fmax(emax, fabs(s_out[2 * i] - y));
   }
   printf("  next audio within %.2f LSB of a fresh start\n", emax);
@@ -676,7 +552,7 @@ static void test_silence_rests(void) {
 
 /* A source that stops mid-stream never rings its tails out. Without a reset
  * the next source plays them; with one it starts as from rest. */
-static double resume_error(const tas58xx_bq_t chain[AUDIO_EQ_SLOTS],
+static double resume_error(const bq_t chain[AUDIO_EQ_SLOTS],
                            uint32_t rate, bool reset_first) {
   const size_t tone = SECONDS(rate, 0.5);
   signal_sine(tone, rate, 61.0, 12000.0);
@@ -689,12 +565,11 @@ static double resume_error(const tas58xx_bq_t chain[AUDIO_EQ_SLOTS],
   signal_mix(frames, rate, 5);
   memcpy(s_out, s_in, frames * 4);
   process(s_out, frames);
-  double pre = pow(10.0, audio_eq_get_preamp_db() / 20.0);
   ref_t r;
   ref_init(&r, chain, rate);
   double emax = 0;
   for (size_t i = 0; i < frames; i++) {
-    double y = clip16(ref_step(&r, s_in[2 * i] * pre));
+    double y = clip16(ref_step(&r, s_in[2 * i]));
     emax = fmax(emax, fabs(s_out[2 * i] - y));
   }
   return emax;
@@ -703,7 +578,7 @@ static double resume_error(const tas58xx_bq_t chain[AUDIO_EQ_SLOTS],
 static void test_reset_after_stop(void) {
   printf("a reset after a mid-stream stop starts the next audio from rest\n");
   const uint32_t rate = 48000;
-  tas58xx_bq_t chain[AUDIO_EQ_SLOTS];
+  bq_t chain[AUDIO_EQ_SLOTS];
   chain_flat(chain);
   chain[0] = highpass(30.0f);
   chain[1] = peak(60.0f, 4.0f, 9.0f);
@@ -720,7 +595,7 @@ static void test_reset_after_stop(void) {
 
 static void test_ganged_and_rejects(void) {
   printf("unganged chains are independent; unstable custom is rejected\n");
-  tas58xx_bq_t chain[AUDIO_EQ_SLOTS], flat[AUDIO_EQ_SLOTS];
+  bq_t chain[AUDIO_EQ_SLOTS], flat[AUDIO_EQ_SLOTS];
   chain_flat(flat);
   chain_flat(chain);
   chain[0] = peak(1000.0f, 1.0f, -6.0f);
@@ -740,9 +615,9 @@ static void test_ganged_and_rejects(void) {
         left_same ? "untouched" : "filtered",
         right_same ? "untouched" : "filtered");
 
-  tas58xx_bq_t bad[AUDIO_EQ_SLOTS];
+  bq_t bad[AUDIO_EQ_SLOTS];
   chain_flat(bad);
-  bad[0].type = TAS58XX_BQ_CUSTOM;
+  bad[0].type = BQ_CUSTOM;
   const float poles_outside[5] = {1.0f, 0.0f, 0.0f, 2.1f, -1.2f};
   memcpy(bad[0].coeff, poles_outside, sizeof(poles_outside));
   CHECK(audio_eq_set_chain(0, bad) == ESP_ERR_INVALID_ARG,
@@ -757,7 +632,7 @@ static void test_ganged_and_rejects(void) {
 static void test_routing_ahead_of_filters(void) {
   printf("a summed routing is applied ahead of per-channel filters\n");
   static int16_t routed[MAX_FRAMES * 2];
-  tas58xx_bq_t lo[AUDIO_EQ_SLOTS], hi[AUDIO_EQ_SLOTS];
+  bq_t lo[AUDIO_EQ_SLOTS], hi[AUDIO_EQ_SLOTS];
   chain_flat(lo);
   chain_flat(hi);
   lo[0] = lo[1] = lowpass(2000.0f);
@@ -805,21 +680,13 @@ static void test_routing_ahead_of_filters(void) {
 }
 
 int main(int argc, char **argv) {
-  /* audio_eq starts once per process, so each way is a run of its own. */
-  const bool blank = argc > 1 && strcmp(argv[1], "blank") == 0;
-  printf("%s\n", blank ? "-- as the A/B switch starts it, boosts cut"
-                       : "-- as a plain DAC starts it, boosts at full level");
-  CHECK((blank ? audio_eq_init_blank(0.0f) : audio_eq_init()) == ESP_OK,
-        "init failed");
+  (void)argc;
+  (void)argv;
+  CHECK(audio_eq_init() == ESP_OK, "init failed");
   test_flat_is_bit_exact();
   test_matches_reference();
   test_float_output();
-  if (blank) {
-    test_preamp_covers_peak();
-    test_rate_follows_clock();
-  } else {
-    test_boosts_at_full_level();
-  }
+  test_boosts_at_full_level();
   test_edits_keep_state();
   test_levels_glide();
   test_silence_rests();

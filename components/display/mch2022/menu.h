@@ -84,8 +84,8 @@ typedef struct {
   void (*eq_set_gain)(int mode, int band, float db);
   int (*eq_channel)(void); ///< Pro: 0 both, 1 left, 2 right
   void (*eq_set_channel)(int channel);
-  void (*eq_section)(int slot, tas58xx_bq_t *out); ///< Pro, that channel's
-  void (*eq_set_section)(int slot, const tas58xx_bq_t *bq);
+  void (*eq_section)(int slot, bq_t *out); ///< Pro, that channel's
+  void (*eq_set_section)(int slot, const bq_t *bq);
   void (*eq_save)(void); ///< persist; called on leaving the equaliser
 } menu_env_t;
 

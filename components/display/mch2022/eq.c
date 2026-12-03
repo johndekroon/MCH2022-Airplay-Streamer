@@ -17,38 +17,37 @@ const char *const eq_simple_names[EQ_SIMPLE_BANDS] = {"Bass", "Mid", "Treble"};
 // Q of a band two thirds of an octave wide.
 #define ADVANCED_Q 2.15f
 
-static void flat(tas58xx_bq_t chain[EQ_SLOTS]) {
+static void flat(bq_t chain[EQ_SLOTS]) {
   for (int i = 0; i < EQ_SLOTS; i++) {
-    tas58xx_bq_init_bypass(&chain[i]);
+    bq_init_bypass(&chain[i]);
   }
 }
 
-void eq_build_simple(const float db[EQ_SIMPLE_BANDS],
-                     tas58xx_bq_t chain[EQ_SLOTS]) {
+void eq_build_simple(const float db[EQ_SIMPLE_BANDS], bq_t chain[EQ_SLOTS]) {
   flat(chain);
-  chain[0].type = TAS58XX_BQ_BASS_SHELF;
+  chain[0].type = BQ_BASS_SHELF;
   chain[0].freq_hz = 120.0f;
   chain[0].gain_db = db[0];
-  chain[1].type = TAS58XX_BQ_PEAKING_Q;
+  chain[1].type = BQ_PEAKING_Q;
   chain[1].freq_hz = 1000.0f;
   chain[1].q = 0.7f;
   chain[1].gain_db = db[1];
-  chain[2].type = TAS58XX_BQ_TREBLE_SHELF;
+  chain[2].type = BQ_TREBLE_SHELF;
   chain[2].freq_hz = 6000.0f;
   chain[2].gain_db = db[2];
   for (int i = 0; i < EQ_SIMPLE_BANDS; i++) {
     if (db[i] == 0.0f) {
-      tas58xx_bq_init_bypass(&chain[i]); // flat costs nothing to run
+      bq_init_bypass(&chain[i]); // flat costs nothing to run
     }
   }
 }
 
 void eq_build_advanced(const float db[EQ_ADVANCED_BANDS],
-                       tas58xx_bq_t chain[EQ_SLOTS]) {
+                       bq_t chain[EQ_SLOTS]) {
   flat(chain);
   for (int i = 0; i < EQ_ADVANCED_BANDS && i < EQ_SLOTS; i++) {
     if (db[i] != 0.0f) {
-      chain[i].type = TAS58XX_BQ_PEAKING_Q;
+      chain[i].type = BQ_PEAKING_Q;
       chain[i].freq_hz = eq_advanced_hz[i];
       chain[i].q = ADVANCED_Q;
       chain[i].gain_db = db[i];
@@ -60,18 +59,17 @@ float eq_curve_hz(int i) {
   return 20.0f * powf(1000.0f, (float)i / (float)(EQ_CURVE_POINTS - 1));
 }
 
-void eq_response(const tas58xx_bq_t *sections, int count,
-                 int8_t out[EQ_CURVE_POINTS]) {
+void eq_response(const bq_t *sections, int count, int8_t out[EQ_CURVE_POINTS]) {
   // Design in double (low corners need it), evaluate in float: double is
   // software on the ESP32.
   float c[EQ_SLOTS][5];
   int n = 0;
   for (int s = 0; s < count && n < EQ_SLOTS; s++) {
-    if (sections[s].type == TAS58XX_BQ_BYPASS) {
+    if (sections[s].type == BQ_BYPASS) {
       continue;
     }
     double d[5];
-    tas58xx_bq_design(&sections[s], EQ_RATE_HZ, d);
+    bq_design(&sections[s], EQ_RATE_HZ, d);
     for (int k = 0; k < 5; k++) {
       c[n][k] = (float)d[k];
     }

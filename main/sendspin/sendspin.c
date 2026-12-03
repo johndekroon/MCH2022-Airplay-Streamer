@@ -193,7 +193,7 @@ static void sendspin_pake_reset(void);
 
 /* Long enough to outlast a housekeeping tick stuck on a slow socket, short
  * enough that a wedged session cannot hold the whole HTTP surface hostage --
- * the httpd task serves the web UI and OTA as well. */
+ * the httpd task serves the web UI as well. */
 #define SENDSPIN_LOCK_WAIT_MS 2000
 
 static bool sendspin_lock(void) {
@@ -628,11 +628,9 @@ static void sendspin_send_time_request(void) {
 /*  Playback events                                                    */
 /* ------------------------------------------------------------------ */
 
-/* The display, the LEDs and the boards that gate their amplifier on playback
- * all listen on the RTSP event bus, so a Sendspin session has to raise the
- * same events an AirPlay or a Bluetooth one would.  Without them a SqueezeAMP
- * or Esparagus board never leaves DAC_POWER_OFF and the stream is rendered
- * into a powered-down amplifier. */
+/* The display and the Bluetooth coexistence listen on the playback events,
+ * so a Sendspin session has to raise the same events an AirPlay or a
+ * Bluetooth one would. */
 
 typedef struct {
   playback_metadata_t meta; /* position_secs is filled in at emit time */
@@ -2244,7 +2242,7 @@ void sendspin_set_output_available(bool available) {
   if (!s_lock) {
     return; /* compiled in but never started */
   }
-  /* Called from whichever task noticed the takeover -- the USB writer or the
+  /* Called from whichever task noticed the takeover -- the RTSP task or the
    * Bluetooth stack -- so it races both the tick and the httpd task. */
   if (!sendspin_lock()) {
     ESP_LOGE(TAG, "session lock timed out; output availability not applied");

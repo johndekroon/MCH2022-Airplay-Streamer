@@ -206,18 +206,6 @@ esp_err_t settings_set_wifi_enabled(bool enabled);
 bool settings_bt_visible(void);
 esp_err_t settings_set_bt_visible(bool visible);
 
-// ---- LED settings ----
-
-/**
- * Get saved LED brightness (0–255). Returns compile-time default if not set.
- */
-esp_err_t settings_get_led_brightness(uint8_t *brightness);
-
-/**
- * Save LED brightness (0–255) to persistent storage.
- */
-esp_err_t settings_set_led_brightness(uint8_t brightness);
-
 // ---- Output channel mode ----
 
 /**
@@ -233,22 +221,9 @@ esp_err_t settings_get_channel_mode(uint8_t *mode);
  */
 esp_err_t settings_set_channel_mode(uint8_t mode);
 
-// ---- Sub level offset ----
-
-/**
- * Get saved sub level offset in dB (relative to master volume).
- * @param offset_db Output: offset in dB
- * @return ESP_OK if found, error otherwise
- */
-esp_err_t settings_get_sub_offset(float *offset_db);
-
-/**
- * Save sub level offset (dB) to persistent storage.
- */
-esp_err_t settings_set_sub_offset(float offset_db);
-
-// ---- Per-output level and mute (dual-DAC boards) ----
-// The software EQ keeps its two output trims and mutes in A0 and B0.
+// ---- Per-output level and mute ----
+// The software EQ keeps its two output trims and mutes in A0 and B0. The
+// layout of four is what is stored in NVS.
 
 /** Amplifiers whose outputs can be levelled against each other. */
 #define SETTINGS_AMPS 2
@@ -277,16 +252,6 @@ esp_err_t settings_get_amp_mute(uint8_t mute[SETTINGS_AMP_OUTPUTS]);
  */
 esp_err_t settings_set_amp_mute(const uint8_t mute[SETTINGS_AMP_OUTPUTS]);
 
-/**
- * Get the saved per-amplifier input routing (values of tas58xx_mix_t).
- */
-esp_err_t settings_get_amp_mix(uint8_t mix[SETTINGS_AMPS]);
-
-/**
- * Save the per-amplifier input routing to persistent storage.
- */
-esp_err_t settings_set_amp_mix(const uint8_t mix[SETTINGS_AMPS]);
-
 // ---- Per-output delay (audio_delay.h) ----
 
 #define SETTINGS_DELAY_OUTPUTS 2
@@ -297,104 +262,3 @@ esp_err_t settings_get_output_delay_us(uint16_t us[SETTINGS_DELAY_OUTPUTS]);
 /** Save the per-output delays in microseconds. */
 esp_err_t
 settings_set_output_delay_us(const uint16_t us[SETTINGS_DELAY_OUTPUTS]);
-
-// ---- Per-channel level trim (TAS57xx) ----
-
-/** The two amplifier output channels, A and B. */
-#define SETTINGS_CHANNELS 2
-
-/**
- * Get the saved per-channel level trims in dB (relative to master volume).
- * @return ESP_OK if found, error otherwise
- */
-esp_err_t settings_get_channel_trim(float trim_db[SETTINGS_CHANNELS]);
-
-/**
- * Save the per-channel level trims (dB) to persistent storage.
- */
-esp_err_t settings_set_channel_trim(const float trim_db[SETTINGS_CHANNELS]);
-
-// ---- Primary amplifier wiring ----
-
-/**
- * Get whether the primary amplifier is bridged (PBTL) mono.
- * @param pbtl Output: true = bridged mono, false = stereo pair
- * @return ESP_OK if found, error otherwise
- */
-esp_err_t settings_get_first_pbtl(bool *pbtl);
-
-/**
- * Save whether the primary amplifier is bridged (PBTL) mono.
- */
-esp_err_t settings_set_first_pbtl(bool pbtl);
-
-// ---- Dual DAC (second amplifier) wiring ----
-
-/**
- * Get whether the second amplifier is bridged (PBTL) mono.
- * @param pbtl Output: true = bridged mono, false = stereo pair
- * @return ESP_OK if found, error otherwise
- */
-esp_err_t settings_get_second_pbtl(bool *pbtl);
-
-/**
- * Save whether the second amplifier is bridged (PBTL) mono.
- */
-esp_err_t settings_set_second_pbtl(bool pbtl);
-
-// ---- Digital gain ----
-
-/**
- * Get the digital gain AirPlay's full volume maps to, in dB.
- * @return ESP_OK if one is stored
- */
-esp_err_t settings_get_full_volume_db(float *db);
-
-/** Save the digital gain in dB (-60..0, kept to 0.5 dB). */
-esp_err_t settings_set_full_volume_db(float db);
-
-/**
- * Get the amplifier's analog gain in dB.
- * @return ESP_OK if one is stored
- */
-esp_err_t settings_get_analog_gain_db(float *db);
-
-/** Save the analog gain in dB (-15.5..0, kept to 0.5 dB). */
-esp_err_t settings_set_analog_gain_db(float db);
-
-// ---- USB-PD supply ----
-
-/**
- * Get the voltage to ask a USB-PD charger for.
- * @param volts Output: one of 5, 9, 12, 15 or 20
- * @return ESP_OK if found, error otherwise
- */
-esp_err_t settings_get_usb_pd_volts(int *volts);
-
-/**
- * Save the voltage to ask a USB-PD charger for.
- */
-esp_err_t settings_set_usb_pd_volts(int volts);
-
-/**
- * Whether the board asks the charger for the highest voltage it offers
- * rather than the one saved with settings_set_usb_pd_volts(). On until
- * turned off, unless a voltage was saved before this choice existed.
- */
-bool settings_get_usb_pd_auto(void);
-esp_err_t settings_set_usb_pd_auto(bool on);
-
-/**
- * Whether the analog gain matches the supply rather than the one saved with
- * settings_set_analog_gain_db(). On until turned off, unless a gain was
- * saved before this choice existed.
- */
-bool settings_get_analog_auto(void);
-esp_err_t settings_set_analog_auto(bool on);
-
-/**
- * Whether a TAS58xx board plays its EQ on the ESP32 rather than the
- * amplifier's DSP (CONFIG_SOFTWARE_EQ_AB). Off until turned on.
- */
-bool settings_get_software_eq_ab(void);
-esp_err_t settings_set_software_eq_ab(bool on);

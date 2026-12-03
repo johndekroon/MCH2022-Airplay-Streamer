@@ -103,7 +103,8 @@ static bool bt_on(const menu_env_t *env) {
 }
 
 static int bt_list(const menu_env_t *env, menu_bt_device_t *devs) {
-  return env->bt_devices ? env->bt_devices(devs, MENU_BT_DEVICES) : 0;
+  const int n = env->bt_devices ? env->bt_devices(devs, MENU_BT_DEVICES) : 0;
+  return n < 0 ? 0 : n > MENU_BT_DEVICES ? MENU_BT_DEVICES : n;
 }
 
 // The device the page is about, as it is now; -1 once it is gone.
@@ -294,31 +295,31 @@ static const char *const k_eq_channels[3] = {"Both", "Left", "Right"};
 
 // The filter types the editor offers, in order, and their names.
 static const uint8_t k_types[] = {
-    TAS58XX_BQ_BYPASS,       TAS58XX_BQ_PEAKING_Q, TAS58XX_BQ_BASS_SHELF,
-    TAS58XX_BQ_TREBLE_SHELF, TAS58XX_BQ_LOWPASS,   TAS58XX_BQ_HIGHPASS,
+    BQ_BYPASS,       BQ_PEAKING_Q, BQ_BASS_SHELF,
+    BQ_TREBLE_SHELF, BQ_LOWPASS,   BQ_HIGHPASS,
 };
 #define TYPE_COUNT ((int)(sizeof(k_types) / sizeof(k_types[0])))
 
 static const char *type_name(uint8_t type) {
   switch (type) {
-  case TAS58XX_BQ_BYPASS:
+  case BQ_BYPASS:
     return "Off";
-  case TAS58XX_BQ_PEAKING_Q:
-  case TAS58XX_BQ_PEAKING_BW:
+  case BQ_PEAKING_Q:
+  case BQ_PEAKING_BW:
     return "Peaking";
-  case TAS58XX_BQ_BASS_SHELF:
+  case BQ_BASS_SHELF:
     return "Bass shelf";
-  case TAS58XX_BQ_TREBLE_SHELF:
+  case BQ_TREBLE_SHELF:
     return "Treble shelf";
-  case TAS58XX_BQ_LOWPASS:
+  case BQ_LOWPASS:
     return "Low pass";
-  case TAS58XX_BQ_HIGHPASS:
+  case BQ_HIGHPASS:
     return "High pass";
-  case TAS58XX_BQ_BANDPASS:
+  case BQ_BANDPASS:
     return "Band pass";
-  case TAS58XX_BQ_NOTCH:
+  case BQ_NOTCH:
     return "Notch";
-  case TAS58XX_BQ_PHASE_SHIFT:
+  case BQ_PHASE_SHIFT:
     return "Phase shift";
   default:
     return "Custom";
@@ -326,10 +327,9 @@ static const char *type_name(uint8_t type) {
 }
 
 // The slopes of a low or high pass, in order: short and long names.
-static const uint8_t k_subs[] = {
-    TAS58XX_BQ_SUB_BUTTERWORTH_1, TAS58XX_BQ_SUB_BUTTERWORTH_2,
-    TAS58XX_BQ_SUB_BESSEL_2, TAS58XX_BQ_SUB_LINKWITZ_RILEY_2,
-    TAS58XX_BQ_SUB_VARIABLE_Q_2};
+static const uint8_t k_subs[] = {BQ_SUB_BUTTERWORTH_1, BQ_SUB_BUTTERWORTH_2,
+                                 BQ_SUB_BESSEL_2, BQ_SUB_LINKWITZ_RILEY_2,
+                                 BQ_SUB_VARIABLE_Q_2};
 static const char *const k_sub_short[] = {"BW1", "BW2", "BS2", "LR2", "Q"};
 static const char *const k_sub_long[] = {"Butterworth 1", "Butterworth 2",
                                          "Bessel 2", "Linkwitz-Riley 2",
@@ -351,15 +351,15 @@ static const float k_q_steps[] = {0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f,
 #define Q_COUNT ((int)(sizeof(k_q_steps) / sizeof(k_q_steps[0])))
 
 static bool is_pass(uint8_t type) {
-  return type == TAS58XX_BQ_LOWPASS || type == TAS58XX_BQ_HIGHPASS;
+  return type == BQ_LOWPASS || type == BQ_HIGHPASS;
 }
 
 static bool is_peak(uint8_t type) {
-  return type == TAS58XX_BQ_PEAKING_Q || type == TAS58XX_BQ_PEAKING_BW;
+  return type == BQ_PEAKING_Q || type == BQ_PEAKING_BW;
 }
 
 // Which of the editor's rows (type, slope, frequency, gain, Q) apply.
-static bool filter_row_live(const tas58xx_bq_t *bq, int row) {
+static bool filter_row_live(const bq_t *bq, int row) {
   const uint8_t t = bq->type;
   switch (row) {
   case 0:
@@ -367,13 +367,11 @@ static bool filter_row_live(const tas58xx_bq_t *bq, int row) {
   case 1:
     return is_pass(t);
   case 2:
-    return t != TAS58XX_BQ_BYPASS && t != TAS58XX_BQ_CUSTOM;
+    return t != BQ_BYPASS && t != BQ_CUSTOM;
   case 3:
-    return is_peak(t) || t == TAS58XX_BQ_BASS_SHELF ||
-           t == TAS58XX_BQ_TREBLE_SHELF;
+    return is_peak(t) || t == BQ_BASS_SHELF || t == BQ_TREBLE_SHELF;
   case 4:
-    return t == TAS58XX_BQ_PEAKING_Q ||
-           (is_pass(t) && bq->sub == TAS58XX_BQ_SUB_VARIABLE_Q_2);
+    return t == BQ_PEAKING_Q || (is_pass(t) && bq->sub == BQ_SUB_VARIABLE_Q_2);
   default:
     return false;
   }
@@ -396,7 +394,7 @@ static float step_hz(float hz, int steps) {
 
 // Change one of the editor's rows; @p steps for frequency and gain, which
 // speed up while held (types, slopes and Q step one at a time).
-static void adjust_filter(tas58xx_bq_t *bq, int row, int dir, int steps) {
+static void adjust_filter(bq_t *bq, int row, int dir, int steps) {
   switch (row) {
   case 0: {
     int i = index_of(k_types, TYPE_COUNT, bq->type);
@@ -412,15 +410,15 @@ static void adjust_filter(tas58xx_bq_t *bq, int row, int dir, int steps) {
       // A crossover's usual corners: a high pass under a satellite, a low
       // pass over a subwoofer.
       if (!is_pass(was)) {
-        bq->sub = TAS58XX_BQ_SUB_LINKWITZ_RILEY_2;
+        bq->sub = BQ_SUB_LINKWITZ_RILEY_2;
       }
-      bq->freq_hz = bq->type == TAS58XX_BQ_HIGHPASS ? 80.0f : 8000.0f;
+      bq->freq_hz = bq->type == BQ_HIGHPASS ? 80.0f : 8000.0f;
     }
     if (bq->q < 0.3f) {
       bq->q = 1.0f;
     }
-    if (bq->type == TAS58XX_BQ_PEAKING_BW) {
-      bq->type = TAS58XX_BQ_PEAKING_Q;
+    if (bq->type == BQ_PEAKING_BW) {
+      bq->type = BQ_PEAKING_Q;
     }
     break;
   }
@@ -451,16 +449,16 @@ static void adjust_filter(tas58xx_bq_t *bq, int row, int dir, int steps) {
   }
 }
 
-static void filter_summary(const tas58xx_bq_t *bq, char *buf, size_t len) {
+static void filter_summary(const bq_t *bq, char *buf, size_t len) {
   char hz[16];
   eq_format_hz(hz, sizeof(hz), bq->freq_hz);
-  if (bq->type == TAS58XX_BQ_BYPASS) {
+  if (bq->type == BQ_BYPASS) {
     buf[0] = '\0';
   } else if (is_pass(bq->type)) {
     const int i = index_of(k_subs, SUB_COUNT, bq->sub);
     snprintf(buf, len, "%s" DOT "%s", hz, i >= 0 ? k_sub_short[i] : "");
-  } else if (is_peak(bq->type) || bq->type == TAS58XX_BQ_BASS_SHELF ||
-             bq->type == TAS58XX_BQ_TREBLE_SHELF) {
+  } else if (is_peak(bq->type) || bq->type == BQ_BASS_SHELF ||
+             bq->type == BQ_TREBLE_SHELF) {
     const float g = bq->gain_db;
     snprintf(buf, len, "%s" DOT "%s%g dB", hz,
              g > 0.0f ? "+" : (g < 0.0f ? "\xE2\x88\x92" : ""),
@@ -472,7 +470,7 @@ static void filter_summary(const tas58xx_bq_t *bq, char *buf, size_t len) {
 
 // The response the page shows: the edited filter, or the whole chain.
 static void update_curve(menu_t *m, const menu_env_t *env) {
-  tas58xx_bq_t chain[EQ_SLOTS];
+  bq_t chain[EQ_SLOTS];
   if (m->page == MENU_EQ_FILTER) {
     env->eq_section(m->eq_slot, &chain[0]);
     eq_response(chain, 1, m->curve);
@@ -576,7 +574,7 @@ static void eq_input(menu_t *m, menu_input_t in, int repeat,
     }
     break;
   case MENU_EQ_FILTER: {
-    tas58xx_bq_t bq;
+    bq_t bq;
     env->eq_section(m->eq_slot, &bq);
     if (in == MENU_IN_UP || in == MENU_IN_DOWN) {
       const int dir = in == MENU_IN_UP ? -1 : 1;
@@ -701,9 +699,12 @@ static void choose(menu_t *m, const menu_env_t *env) {
       menu_bt_device_t devs[MENU_BT_DEVICES];
       const int n = bt_list(env, devs);
       const int d = m->cursor - 2;
-      if (d < n) {
+      if (d >= 0 && d < n) {
+        // bt_list() caps n at MENU_BT_DEVICES; the analyzer loses that.
+        // NOLINTBEGIN(clang-analyzer-security.ArrayBound)
         memcpy(m->bt_addr, devs[d].addr, sizeof(m->bt_addr));
         snprintf(m->bt_name, sizeof(m->bt_name), "%s", devs[d].name);
+        // NOLINTEND(clang-analyzer-security.ArrayBound)
         go(m, MENU_BT_DEVICE, 0);
       }
     }
@@ -844,8 +845,11 @@ static ui_row_t *add_row(ui_menu_t *v, ui_row_kind_t kind, const char *label,
                          const char *value) {
   ui_row_t *r = &v->rows[v->row_count++];
   r->kind = (uint8_t)kind;
-  snprintf(r->label, sizeof(r->label), "%s", label);
-  snprintf(r->value, sizeof(r->value), "%s", value ? value : "");
+  // Cut to the row explicitly: a device name runs longer than a value.
+  snprintf(r->label, sizeof(r->label), "%.*s", (int)sizeof(r->label) - 1,
+           label);
+  snprintf(r->value, sizeof(r->value), "%.*s", (int)sizeof(r->value) - 1,
+           value ? value : "");
   return r;
 }
 
@@ -950,7 +954,8 @@ void menu_view(const menu_t *m, const menu_env_t *env, ui_menu_t *v) {
         ->dimmed = !on;
     menu_bt_device_t devs[MENU_BT_DEVICES];
     const int n = bt_list(env, devs);
-    for (int i = m->list_first; i < n && i < m->list_first + BT_SHOWN; i++) {
+    const int first = m->list_first > 0 ? m->list_first : 0;
+    for (int i = first; i < n && i < first + BT_SHOWN; i++) {
       // The connected device says so where the others have a chevron.
       const char *state = devs[i].connected    ? "Connected"
                           : devs[i].connecting ? "Connecting\xE2\x80\xA6"
@@ -1072,13 +1077,13 @@ void menu_view(const menu_t *m, const menu_env_t *env, ui_menu_t *v) {
     v->list_first = (uint8_t)m->list_first;
     for (int r = 0; r < PRO_ROWS_SHOWN; r++) {
       const int slot = m->list_first + r;
-      tas58xx_bq_t bq;
+      bq_t bq;
       env->eq_section(slot, &bq);
       char sum[40];
       filter_summary(&bq, sum, sizeof(sum));
       ui_row_t *row = add_row(v, UI_ROW_LINK, type_name(bq.type), sum);
       row->number = (uint8_t)(slot + 1);
-      row->dimmed = bq.type == TAS58XX_BQ_BYPASS;
+      row->dimmed = bq.type == BQ_BYPASS;
     }
     v->cursor = (int8_t)(m->cursor == 0 ? 0 : m->cursor - m->list_first);
     set_hints(v, "A" DOT "EDIT", "B" DOT "BACK", "SELECT" DOT "SIMPLE", NULL);
@@ -1089,7 +1094,7 @@ void menu_view(const menu_t *m, const menu_env_t *env, ui_menu_t *v) {
     snprintf(v->title, sizeof(v->title), "PRO" SEP "FILTER %d", m->eq_slot + 1);
     v->has_curve = true;
     memcpy(v->curve, m->curve, sizeof(v->curve));
-    tas58xx_bq_t bq;
+    bq_t bq;
     env->eq_section(m->eq_slot, &bq);
     char val[40];
     add_row(v, UI_ROW_ADJUST, "Type", type_name(bq.type));

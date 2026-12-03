@@ -4,51 +4,36 @@
 #pragma once
 
 /**
- * Software parametric EQ for DACs without a DSP (CONFIG_SOFTWARE_EQ), and
- * for comparing a TAS58xx's own EQ against (CONFIG_SOFTWARE_EQ_AB).
- *
- * Backs the /bq page on plain I2S DACs and amplifiers the way the TAS58xx
- * driver backs it on those chips: two channels of TAS58XX_BQ_SLOTS sections,
- * designed by the same tas58xx_biquad.c code, plus a level trim and mute per
- * output. Edits apply live; the chains persist on audio_eq_commit(), while
- * trims and mutes persist as soon as they change, as on the TAS58xx.
+ * Software parametric EQ: the MS4344 has no DSP. Backs the /bq page and the
+ * badge's Equaliser menu: two channels of BQ_SLOTS sections, designed by
+ * biquad.c, plus a level trim and mute per output. Edits apply live; the
+ * chains persist on audio_eq_commit(), while trims and mutes persist as soon
+ * as they change.
  *
  * Every source that writes to I2S runs through audio_eq_process(), so the
- * tuning applies to AirPlay, Sendspin, USB and Bluetooth audio alike.
+ * tuning applies to AirPlay, Sendspin and Bluetooth audio alike.
  *
  * Edits never restart the filters: sections that stay in the chain keep
  * their state, and level changes glide over a few milliseconds.
  */
 
 #include "esp_err.h"
-#include "tas58xx_biquad.h"
+#include "biquad.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
 #define AUDIO_EQ_CHANNELS    2
-#define AUDIO_EQ_SLOTS       TAS58XX_BQ_SLOTS
+#define AUDIO_EQ_SLOTS       BQ_SLOTS
 #define AUDIO_EQ_TRIM_MIN_DB (-40.0f)
 #define AUDIO_EQ_TRIM_MAX_DB 0.0f
 
 /**
- * Load the committed tuning. Call once SPIFFS and settings are up. Boosts
+ * Load the committed tuning. Call once settings are up. Boosts
  * play at full level: the output stage applies the volume before it rounds,
  * so a track that clips is cured by turning down.
  */
 esp_err_t audio_eq_init(void);
-
-/**
- * Instead of audio_eq_init(), for an amplifier whose own DSP keeps the
- * tuning and lends its chains here to be compared against
- * (CONFIG_SOFTWARE_EQ_AB): start flat, load nothing, and turn the signal
- * down ahead of the filters by as much as the curves boost, rounded down to
- * a multiple of @p preamp_step_db, so the amplifier's volume, which moves in
- * such steps, can give it back exactly. The amplifier keeps its
- * own trims and mutes, so audio_eq_set_trim_db(), audio_eq_set_mute() and
- * audio_eq_commit(), which save, are not for such a board.
- */
-esp_err_t audio_eq_init_blank(float preamp_step_db);
 
 /**
  * Follow a new I2S clock, so the corners stay put across 44.1 and 48 kHz
@@ -85,16 +70,15 @@ bool audio_eq_process_float(const int16_t *in, float *out, size_t frames);
  */
 void audio_eq_reset(void);
 
-bool audio_eq_get_chain(int ch, tas58xx_bq_t out[AUDIO_EQ_SLOTS]);
+bool audio_eq_get_chain(int ch, bq_t out[AUDIO_EQ_SLOTS]);
 /** Rejects the whole chain if any section is invalid or unstable. */
-esp_err_t audio_eq_set_chain(int ch, const tas58xx_bq_t in[AUDIO_EQ_SLOTS]);
+esp_err_t audio_eq_set_chain(int ch, const bq_t in[AUDIO_EQ_SLOTS]);
 
 /** Ganged: the left chain drives both outputs. */
 void audio_eq_set_ganged(bool ganged);
 bool audio_eq_get_ganged(void);
 
-/** Input routing applied ahead of the filters, as an amplifier DSP routes
- * ahead of its EQ. Values match tas58xx_mix_t. */
+/** Input routing applied ahead of the filters. */
 typedef enum {
   AUDIO_EQ_MIX_STEREO = 0, /**< L to A, R to B */
   AUDIO_EQ_MIX_MONO,       /**< (L+R)/2 to both */
@@ -113,10 +97,3 @@ void audio_eq_set_trim_db(int ch, float db);
 float audio_eq_get_trim_db(int ch);
 void audio_eq_set_mute(int ch, bool mute);
 bool audio_eq_get_mute(int ch);
-
-/**
- * Attenuation (dB, <= 0) applied ahead of the filters so the loudest point of
- * the current curves, trims included, cannot clip. Always 0 after
- * audio_eq_init(), whose boosts play at full level. Reported by /api/bq.
- */
-float audio_eq_get_preamp_db(void);

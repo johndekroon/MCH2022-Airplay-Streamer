@@ -41,9 +41,9 @@ static playback_metadata_t s_meta;
 static playback_source_t s_meta_source = PLAYBACK_SOURCE_NONE;
 
 // A spinlock, not a mutex: these calls arrive from the RTSP task, the httpd
-// task, the Bluetooth callback context and the USB writer, and the first of
-// them can land before any init function has run. The critical sections are a
-// handful of array reads.
+// task and the Bluetooth callback context, and the first of them can land
+// before any init function has run. The critical sections are a handful of
+// array reads.
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 
 int playback_events_register(playback_event_callback_t callback,

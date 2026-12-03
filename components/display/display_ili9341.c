@@ -148,11 +148,7 @@ static esp_err_t panel_init(void) {
       return err;
     }
   }
-#ifdef CONFIG_DISPLAY_FLIP
-  uint8_t madctl = MADCTL_FLIPPED;
-#else
   uint8_t madctl = MADCTL_LANDSCAPE;
-#endif
   panel_cmd(CMD_MADCTL, &madctl, 1);
   panel_cmd(CMD_SLPOUT, NULL, 0);
   vTaskDelay(pdMS_TO_TICKS(120));
@@ -468,12 +464,8 @@ static const char *source_name(playback_source_t source) {
     return "AirPlay";
   case PLAYBACK_SOURCE_BLUETOOTH:
     return "Bluetooth";
-  case PLAYBACK_SOURCE_USB:
-    return "USB";
   case PLAYBACK_SOURCE_SENDSPIN:
     return "Sendspin";
-  case PLAYBACK_SOURCE_AURACAST:
-    return "Auracast";
   default:
     return "";
   }

@@ -232,7 +232,7 @@ static int about(ui_row_t *rows, int max) {
 
 static int s_eq_mode, s_eq_channel, s_eq_saves;
 static float s_simple[EQ_SIMPLE_BANDS], s_advanced[EQ_ADVANCED_BANDS];
-static tas58xx_bq_t s_chain[2][EQ_SLOTS];
+static bq_t s_chain[2][EQ_SLOTS];
 
 static int eq_mode(void) {
   return s_eq_mode;
@@ -252,10 +252,10 @@ static int eq_channel(void) {
 static void eq_set_channel(int ch) {
   s_eq_channel = ch;
 }
-static void eq_section(int slot, tas58xx_bq_t *out) {
+static void eq_section(int slot, bq_t *out) {
   *out = s_chain[s_eq_channel == 2 ? 1 : 0][slot];
 }
-static void eq_set_section(int slot, const tas58xx_bq_t *bq) {
+static void eq_set_section(int slot, const bq_t *bq) {
   s_chain[s_eq_channel == 2 ? 1 : 0][slot] = *bq;
 }
 static void eq_save(void) {
@@ -397,7 +397,7 @@ static void render_menu(const char *name) {
 static void test_eq(void) {
   for (int c = 0; c < 2; c++) {
     for (int i = 0; i < EQ_SLOTS; i++) {
-      tas58xx_bq_init_bypass(&s_chain[c][i]);
+      bq_init_bypass(&s_chain[c][i]);
     }
   }
   press(MENU_IN_A); // Audio
@@ -450,7 +450,7 @@ static void test_eq(void) {
   for (int i = 0; i < 5; i++) {
     press(MENU_IN_RIGHT); // Off, Peaking, ... High pass
   }
-  assert(s_chain[0][0].type == TAS58XX_BQ_HIGHPASS);
+  assert(s_chain[0][0].type == BQ_HIGHPASS);
   press(MENU_IN_DOWN); // Slope applies to a high pass
   assert(s_menu.cursor == 1);
   press(MENU_IN_DOWN); // Frequency

@@ -24,24 +24,14 @@
 #define CFG_MAGIC   0x51455753u /* "SWEQ" */
 #define CFG_VERSION 1u
 
-/* Log-spaced points at which each channel's response is evaluated to find
- * its peak, for the preamp that audio_eq_init_blank() asks for. A narrow peak
- * can fall between them, so each section's resonance is probed as well, and the
- * highest point found is then refined PEAK_REFINE steps to either side. */
-#define PEAK_GRID_POINTS 256
-#define PEAK_REFINE      8
-/* Floor for that preamp, reached only by custom coefficients whose response
- * runs off to infinity. */
-#define PREAMP_MIN_DB (-100.0f)
-
-/* The rates the output actually switches between (AirPlay and most USB and
- * Sendspin sources), designed whenever the model changes so a clock change
+/* The rates the output actually switches between (AirPlay and most Sendspin
+ * sources), designed whenever the model changes so a clock change
  * only has to pick one up. Anything else, e.g. Bluetooth at 32 kHz, is
  * designed when the clock gets there. */
 static const uint32_t k_cached_rates[] = {44100, 48000};
 #define CACHED_RATES (sizeof(k_cached_rates) / sizeof(k_cached_rates[0]))
 
-/* Input gain changes (preamp, trim, mute) glide rather than step, like the
+/* Input gain changes (trim, mute) glide rather than step, like the
  * software volume in audio_output.c: ~5 ms time constant, snapped to the
  * target once within -100 dB of it. */
 #define GAIN_GLIDE 0.00390625f /* 1/256 per frame */
@@ -61,23 +51,13 @@ typedef struct {
   uint8_t slots;
   uint8_t ganged;
   uint8_t pad;
-  tas58xx_bq_t bq[AUDIO_EQ_CHANNELS][AUDIO_EQ_SLOTS];
+  bq_t bq[AUDIO_EQ_CHANNELS][AUDIO_EQ_SLOTS];
 } cfg_file_t;
 
 /* Transfer function of one section: {b0, b1, b2, a1, a2} with a0 == 1. */
 typedef struct {
   double b0, b1, b2, a1, a2;
 } biquad_t;
-
-/* |H|^2 of one section as polynomials in phi = sin^2(w/2):
- *   (n0 + n1 phi + n2 phi^2) / (d0 + d1 phi + d2 phi^2)
- * Unlike the cos/sin form this does not cancel near DC, so it holds up in
- * float, and costs one sin per frequency rather than four trig calls. */
-typedef struct {
-  float n0, n1, n2;
-  float d0, d1, d2;
-  float f_res; /* frequency of the pole pair, 0 for real poles */
-} mag_poly_t;
 
 /* One section as run on the audio path: a trapezoidal state-variable filter
  * (Simper, "SvfLinearTrapOptimised2"), converted from the designed biquad.
@@ -95,13 +75,12 @@ typedef struct {
   /* The chain slot each stage came from, so a section keeps its state when
    * the ones around it come and go. */
   uint8_t slot[AUDIO_EQ_CHANNELS][AUDIO_EQ_SLOTS];
-  float in_gain[AUDIO_EQ_CHANNELS]; /* preamp x trim x mute */
+  float in_gain[AUDIO_EQ_CHANNELS]; /* trim x mute */
   svf_t svf[AUDIO_EQ_CHANNELS][AUDIO_EQ_SLOTS];
 } eq_config_t;
 
 typedef struct {
   uint32_t rate;
-  float preamp_db;
   eq_config_t cfg;
 } eq_design_t;
 
@@ -112,9 +91,8 @@ typedef struct {
 
 /* Everything off the per-sample path, in PSRAM. */
 typedef struct {
-  tas58xx_bq_t chain[AUDIO_EQ_CHANNELS][AUDIO_EQ_SLOTS];
+  bq_t chain[AUDIO_EQ_CHANNELS][AUDIO_EQ_SLOTS];
   eq_design_t cache[CACHED_RATES];
-  mag_poly_t mag[AUDIO_EQ_CHANNELS][AUDIO_EQ_SLOTS]; /* design() scratch */
   /* Hand-over to the writer. The designer fills tb[s_tb_back] and swaps it
    * into the middle (s_tb_mid); the writer swaps its own buffer back for
    * it. Neither side ever waits on the other or touches a buffer the other
@@ -134,13 +112,6 @@ static _Atomic int s_mix = AUDIO_EQ_MIX_STEREO;
 static float s_trim_db[AUDIO_EQ_CHANNELS];
 static bool s_mute[AUDIO_EQ_CHANNELS];
 static uint32_t s_rate = CONFIG_OUTPUT_SAMPLE_RATE_HZ;
-static float s_preamp_db;
-/* Set by audio_eq_init_blank(), for an amplifier whose volume gives the cut
- * back. A plain DAC has no such volume, so its boosts play at full level and
- * a track that clips is turned down by the listener. */
-static bool s_cut_boosts;
-/* The preamp is rounded down to a multiple of this, 0 to leave it exact. */
-static float s_preamp_step_db;
 static int s_tb_back = 0;
 
 static _Atomic int s_tb_mid = 1;
@@ -161,9 +132,9 @@ static atomic_bool s_reset_req;
 
 /* ---------- design ---------- */
 
-static biquad_t design_biquad(const tas58xx_bq_t *bq, double fs) {
+static biquad_t design_biquad(const bq_t *bq, double fs) {
   double c[5];
-  tas58xx_bq_design(bq, fs, c);
+  bq_design(bq, fs, c);
   /* The designer emits the denominator already negated, as the TAS wants. */
   biquad_t out = {c[0], c[1], c[2], -c[3], -c[4]};
   return out;
@@ -206,121 +177,18 @@ static bool biquad_to_svf(const biquad_t *b, svf_t *out) {
   return true;
 }
 
-/* The combinations are formed in double, where they cancel harmlessly. */
-static mag_poly_t biquad_mag_poly(const biquad_t *b, double fs) {
-  const double a0 = 1.0;
-  double ns = b->b0 + b->b1 + b->b2;
-  double ds = a0 + b->a1 + b->a2;
-  mag_poly_t m = {
-      (float)(ns * ns),
-      (float)(-4.0 * (b->b0 * b->b1 + 4.0 * b->b0 * b->b2 + b->b1 * b->b2)),
-      (float)(16.0 * b->b0 * b->b2),
-      (float)(ds * ds),
-      (float)(-4.0 * (a0 * b->a1 + 4.0 * a0 * b->a2 + b->a1 * b->a2)),
-      (float)(16.0 * a0 * b->a2),
-      0.0f,
-  };
-  /* Poles at r e^(+-j theta): a1 = -2 r cos(theta), a2 = r^2. */
-  if (b->a2 > 0.0 && b->a1 * b->a1 < 4.0 * b->a2) {
-    double c = -b->a1 / (2.0 * sqrt(b->a2));
-    m.f_res = (float)(acos(c) * fs / (2.0 * M_PI));
-  }
-  return m;
-}
-
-/* |H|^2 of a whole chain at frequency f. */
-static float chain_mag2(const mag_poly_t *mag, int stages, float f, float fs) {
-  float s = sinf((float)M_PI * f / fs);
-  float phi = s * s;
-  float mag2 = 1.0f;
-  for (int n = 0; n < stages; n++) {
-    mag2 *= (mag[n].n0 + phi * (mag[n].n1 + phi * mag[n].n2)) /
-            (mag[n].d0 + phi * (mag[n].d1 + phi * mag[n].d2));
-  }
-  return mag2;
-}
-
-/* Highest |H|^2 of a chain between 20 Hz and f_hi. */
-static float chain_peak(const mag_poly_t *mag, int stages, float fs,
-                        float f_hi) {
-  const float step = powf(f_hi / 20.0f, 1.0f / (PEAK_GRID_POINTS - 1));
-  float peak = 0.0f;
-  float peak_f = 20.0f;
-  float f = 20.0f;
-  for (int p = 0; p < PEAK_GRID_POINTS + stages; p++) {
-    if (p >= PEAK_GRID_POINTS) {
-      f = mag[p - PEAK_GRID_POINTS].f_res;
-      if (!(f >= 20.0f && f <= f_hi)) {
-        continue;
-      }
-    }
-    float mag2 = chain_mag2(mag, stages, f, fs);
-    if (mag2 > peak) {
-      peak = mag2;
-      peak_f = f;
-    }
-    f *= step;
-  }
-  const float fine = powf(step, 1.0f / PEAK_REFINE);
-  for (int dir = -1; dir <= 1; dir += 2) {
-    f = peak_f;
-    for (int k = 1; k < PEAK_REFINE; k++) {
-      f = dir > 0 ? f * fine : f / fine;
-      float mag2 = chain_mag2(mag, stages, fminf(fmaxf(f, 20.0f), f_hi), fs);
-      if (mag2 > peak) {
-        peak = mag2;
-      }
-    }
-  }
-  return peak;
-}
-
-/* Overlapping boosts add up, so a channel's peak can exceed any single
- * section's gain. Find the louder channel's peak, trim included, and return
- * the attenuation (dB, <= 0) that pulls it down to 0 dBFS. Pulling both
- * channels down by the same amount keeps the balance. 0 unless the boosts
- * are to be cut. */
-static float preamp_for(const eq_config_t *cfg, uint32_t rate) {
-  if (!s_cut_boosts) {
-    return 0.0f;
-  }
-  const float fs = (float)rate;
-  const float f_hi = fs / 2.0f < 20000.0f ? fs / 2.0f * 0.99f : 20000.0f;
-  float peak_db = -INFINITY;
-
-  for (int ch = 0; ch < AUDIO_EQ_CHANNELS; ch++) {
-    if (s_mute[ch]) {
-      continue;
-    }
-    float peak = cfg->stages[ch] > 0
-                     ? chain_peak(s_model->mag[ch], cfg->stages[ch], fs, f_hi)
-                     : 1.0f;
-    float db = 10.0f * log10f(peak) + s_trim_db[ch];
-    if (db > peak_db) {
-      peak_db = db;
-    }
-  }
-  if (!(peak_db > 0.0f)) {
-    return 0.0f; /* nothing boosts past 0 dBFS, or every output is muted */
-  }
-  float pre_db = fmaxf(-peak_db, PREAMP_MIN_DB);
-  if (s_preamp_step_db > 0.0f) {
-    pre_db = floorf(pre_db / s_preamp_step_db) * s_preamp_step_db;
-  }
-  return pre_db;
-}
-
-/* Design both channels of the current model at @p rate into @p cfg, and
- * return the preamp that went into it. Caller holds s_mutex. */
-static float design(uint32_t rate, eq_config_t *cfg) {
+/* Design both channels of the current model at @p rate into @p cfg. Boosts
+ * play at full level: the DAC has no volume of its own to give a cut back, so
+ * a track that clips is turned down by the listener. Caller holds s_mutex. */
+static void design(uint32_t rate, eq_config_t *cfg) {
   memset(cfg, 0, sizeof(*cfg));
   const double fs = (double)rate;
   bool any_filter = false;
 
   for (int ch = 0; ch < AUDIO_EQ_CHANNELS; ch++) {
-    const tas58xx_bq_t *chain = s_model->chain[s_ganged ? 0 : ch];
+    const bq_t *chain = s_model->chain[s_ganged ? 0 : ch];
     for (int i = 0; i < AUDIO_EQ_SLOTS; i++) {
-      if (chain[i].type == TAS58XX_BQ_BYPASS) {
+      if (chain[i].type == BQ_BYPASS) {
         continue;
       }
       biquad_t b = design_biquad(&chain[i], fs);
@@ -334,23 +202,20 @@ static float design(uint32_t rate, eq_config_t *cfg) {
         continue;
       }
       cfg->slot[ch][n] = (uint8_t)i;
-      s_model->mag[ch][n] = biquad_mag_poly(&b, fs);
       cfg->stages[ch] = (uint8_t)(n + 1);
       any_filter = true;
     }
   }
 
-  const float pre_db = preamp_for(cfg, rate);
   bool unity_gain = true;
   for (int ch = 0; ch < AUDIO_EQ_CHANNELS; ch++) {
-    float db = pre_db + s_trim_db[ch];
+    float db = s_trim_db[ch];
     cfg->in_gain[ch] = s_mute[ch] ? 0.0f : powf(10.0f, db / 20.0f);
     if (s_mute[ch] || db != 0.0f) {
       unity_gain = false;
     }
   }
   cfg->active = any_filter || !unity_gain;
-  return pre_db;
 }
 
 /* Hand the design for s_rate to the writer, from the cache when it holds
@@ -365,16 +230,11 @@ static void publish(void) {
   }
   if (hit != NULL) {
     memcpy(back, &hit->cfg, sizeof(*back));
-    s_preamp_db = hit->preamp_db;
   } else {
-    s_preamp_db = design(s_rate, back);
+    design(s_rate, back);
   }
-  /* Integer formatting only: float printf alone costs ~1 KB of stack, and
-   * this runs on the audio tasks. */
-  ESP_LOGD(TAG, "%" PRIu32 " Hz: %d + %d sections, preamp -%d.%d dB", s_rate,
-           back->stages[0], back->stages[1],
-           (int)(-s_preamp_db * 10.0f + 0.5f) / 10,
-           (int)(-s_preamp_db * 10.0f + 0.5f) % 10);
+  ESP_LOGD(TAG, "%" PRIu32 " Hz: %d + %d sections", s_rate, back->stages[0],
+           back->stages[1]);
 
   /* Whatever was in the middle is ours now: either the writer has already
    * swapped it for the buffer it was running, or it never saw it. */
@@ -387,7 +247,7 @@ static void redesign(void) {
   for (size_t i = 0; i < CACHED_RATES; i++) {
     eq_design_t *d = &s_model->cache[i];
     d->rate = k_cached_rates[i];
-    d->preamp_db = design(d->rate, &d->cfg);
+    design(d->rate, &d->cfg);
   }
   publish();
 }
@@ -398,7 +258,7 @@ static void chains_default(void) {
   s_ganged = true;
   for (int ch = 0; ch < AUDIO_EQ_CHANNELS; ch++) {
     for (int i = 0; i < AUDIO_EQ_SLOTS; i++) {
-      tas58xx_bq_init_bypass(&s_model->chain[ch][i]);
+      bq_init_bypass(&s_model->chain[ch][i]);
     }
   }
 }
@@ -423,7 +283,7 @@ static cfg_file_t *chains_read(void) {
             cfg->slots == AUDIO_EQ_SLOTS;
   for (int ch = 0; ok && ch < AUDIO_EQ_CHANNELS; ch++) {
     for (int i = 0; ok && i < AUDIO_EQ_SLOTS; i++) {
-      ok = tas58xx_bq_validate(&cfg->bq[ch][i], NULL);
+      ok = bq_validate(&cfg->bq[ch][i], NULL);
     }
   }
   if (!ok) {
@@ -520,23 +380,6 @@ esp_err_t audio_eq_init(void) {
   redesign();
   xSemaphoreGive(s_mutex);
   free(cfg);
-  return ESP_OK;
-}
-
-esp_err_t audio_eq_init_blank(float preamp_step_db) {
-  if (s_mutex != NULL) {
-    return ESP_OK;
-  }
-  esp_err_t err = model_alloc();
-  if (err != ESP_OK) {
-    return err;
-  }
-  xSemaphoreTake(s_mutex, portMAX_DELAY);
-  s_cut_boosts = true;
-  s_preamp_step_db = preamp_step_db;
-  chains_default();
-  redesign();
-  xSemaphoreGive(s_mutex);
   return ESP_OK;
 }
 
@@ -750,7 +593,7 @@ bool audio_eq_process_float(const int16_t *in, float *out, size_t frames) {
   return run(in, NULL, out, true, frames);
 }
 
-bool audio_eq_get_chain(int ch, tas58xx_bq_t out[AUDIO_EQ_SLOTS]) {
+bool audio_eq_get_chain(int ch, bq_t out[AUDIO_EQ_SLOTS]) {
   if (s_mutex == NULL || !out || ch < 0 || ch >= AUDIO_EQ_CHANNELS) {
     return false;
   }
@@ -760,19 +603,19 @@ bool audio_eq_get_chain(int ch, tas58xx_bq_t out[AUDIO_EQ_SLOTS]) {
   return true;
 }
 
-esp_err_t audio_eq_set_chain(int ch, const tas58xx_bq_t in[AUDIO_EQ_SLOTS]) {
+esp_err_t audio_eq_set_chain(int ch, const bq_t in[AUDIO_EQ_SLOTS]) {
   if (s_mutex == NULL || !in || ch < 0 || ch >= AUDIO_EQ_CHANNELS) {
     return ESP_ERR_INVALID_ARG;
   }
   for (int i = 0; i < AUDIO_EQ_SLOTS; i++) {
     const char *why = NULL;
-    if (!tas58xx_bq_validate(&in[i], &why)) {
+    if (!bq_validate(&in[i], &why)) {
       ESP_LOGW(TAG, "ch %d slot %d rejected: %s", ch, i, why ? why : "?");
       return ESP_ERR_INVALID_ARG;
     }
     /* Only raw coefficients can describe an unstable filter, and those do
      * not depend on the rate. */
-    if (in[i].type == TAS58XX_BQ_CUSTOM) {
+    if (in[i].type == BQ_CUSTOM) {
       biquad_t b = design_biquad(&in[i], (double)s_rate);
       svf_t unused;
       if (!biquad_is_unity(&b) && !biquad_to_svf(&b, &unused)) {
@@ -919,8 +762,4 @@ void audio_eq_set_mute(int ch, bool mute) {
 
 bool audio_eq_get_mute(int ch) {
   return ch >= 0 && ch < AUDIO_EQ_CHANNELS && s_mute[ch];
-}
-
-float audio_eq_get_preamp_db(void) {
-  return s_preamp_db;
 }

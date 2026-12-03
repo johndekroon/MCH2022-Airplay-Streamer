@@ -11,11 +11,11 @@
  */
 #pragma once
 
-#include "tas58xx_biquad.h"
+#include "biquad.h"
 
 #include <stdint.h>
 
-#define EQ_SLOTS          TAS58XX_BQ_SLOTS
+#define EQ_SLOTS          BQ_SLOTS
 #define EQ_SIMPLE_BANDS   3
 #define EQ_ADVANCED_BANDS 15
 #define EQ_GAIN_MAX_DB    12.0f
@@ -32,12 +32,10 @@ extern const float eq_advanced_hz[EQ_ADVANCED_BANDS];
 extern const char *const eq_simple_names[EQ_SIMPLE_BANDS];
 
 /** The chain for Simple's bass, mid and treble gains (dB). */
-void eq_build_simple(const float db[EQ_SIMPLE_BANDS],
-                     tas58xx_bq_t chain[EQ_SLOTS]);
+void eq_build_simple(const float db[EQ_SIMPLE_BANDS], bq_t chain[EQ_SLOTS]);
 
 /** The chain for Advanced's 15 band gains (dB). */
-void eq_build_advanced(const float db[EQ_ADVANCED_BANDS],
-                       tas58xx_bq_t chain[EQ_SLOTS]);
+void eq_build_advanced(const float db[EQ_ADVANCED_BANDS], bq_t chain[EQ_SLOTS]);
 
 /** The frequency of curve point @p i (0 .. EQ_CURVE_POINTS - 1). */
 float eq_curve_hz(int i);
@@ -46,8 +44,7 @@ float eq_curve_hz(int i);
  * The magnitude of @p count sections in dB at each curve point, in units of
  * half a dB, clamped to int8.
  */
-void eq_response(const tas58xx_bq_t *sections, int count,
-                 int8_t out[EQ_CURVE_POINTS]);
+void eq_response(const bq_t *sections, int count, int8_t out[EQ_CURVE_POINTS]);
 
 /** "80 Hz", "2.5 kHz". */
 void eq_format_hz(char *buf, int len, float hz);

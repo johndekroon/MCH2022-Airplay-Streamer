@@ -8,9 +8,8 @@
  * one whose acoustic centre sits ahead (usually the tweeter) is held back so
  * both arrive together through the crossover.
  *
- * Runs on the words as they leave for I2S, after routing, EQ and volume, so
- * each I2S slot must feed one output of its own (see
- * audio_output_delay_supported()). Whole samples only: 21-23 us, about 8 mm,
+ * Runs on the words as they leave for I2S, after routing, EQ and volume.
+ * Whole samples only: 21-23 us, about 8 mm,
  * at 44.1/48 kHz, a few degrees at a 2 kHz crossover.
  *
  * The settings are safe from any task; they reach the audio at the next
@@ -27,11 +26,7 @@
 /** 68.6 cm at 343 m/s, well past any driver offset. */
 #define AUDIO_DELAY_MAX_US 2000
 
-#ifdef CONFIG_I2S_32BIT_OUTPUT
-typedef int32_t audio_delay_word_t;
-#else
 typedef int16_t audio_delay_word_t;
-#endif
 
 /** Clamped to 0..AUDIO_DELAY_MAX_US. */
 void audio_delay_set_us(int ch, uint32_t us);

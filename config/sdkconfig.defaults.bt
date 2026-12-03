@@ -1,8 +1,5 @@
-# Bluetooth A2DP Sink defaults (ESP32 Classic BT only)
-# Include this in sdkconfig for boards that support Classic Bluetooth.
-# These options are ignored on ESP32-S3/C3/etc which lack Classic BT.
-#
-# To enable: Component config → Bluetooth → then these are set automatically.
+# Bluetooth A2DP sink: the badge app (mch2022-bt). The emulator has no radio
+# and builds without this layer.
 
 CONFIG_BT_ENABLED=y
 CONFIG_BTDM_CTRL_MODE_BR_EDR_ONLY=y
@@ -10,12 +7,6 @@ CONFIG_BT_BLUEDROID_ENABLED=y
 CONFIG_BT_CLASSIC_ENABLED=y
 CONFIG_BT_A2DP_ENABLE=y
 CONFIG_ESP_COEX_SW_COEXIST_ENABLE=y
-
-# Security Setup
-# SSP requires a screen on the device to show the code
-CONFIG_BT_SSP_ENABLED=n
-CONFIG_BT_PIN_CODE="05032026"
-
 
 # Disable BLE host stack — A2DP uses Classic BT only.  Disabling BLE avoids
 # compiling GATT server/client, SMP and L2CAP-BLE, recovering ~30-40 KB DRAM.
@@ -62,11 +53,10 @@ CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024
 
 # NOTE: do NOT set CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP here.  It implicitly
 # flips ESP_WIFI_TX_BUFFER_TYPE from dynamic to static, which pins
-# 16 x 1600 bytes of internal DMA RAM up front.  Measured on the Audio Brick
-# it costs ~21 KB of DRAM more than it saves.
+# 16 x 1600 bytes of internal DMA RAM up front.  Measured on another ESP32
+# board it costs ~21 KB of DRAM more than it saves.
 
-# TCP receive window for data flowing TO the device (uploads, OTA, buffered
-# AAC). SND_BUF stays small — device→peer bulk sends are rare and irrelevant here.
+# TCP receive window for data flowing TO the device (uploads, buffered AAC). SND_BUF stays small — device→peer bulk sends are rare and irrelevant here.
 # NOTE: while the BT controller is active, WiFi/BT coexistence pins the
 # effective RTT (~200 ms, delayed-ACK under bursty coex RX), so this window has
 # little effect (measured ~0.6 Mbit/s regardless of size).  It only pays off

@@ -13,7 +13,7 @@
  * Integration with AirPlay:
  *   - On BT connect:    notify main → stop AirPlay services
  *   - On BT disconnect: notify main → restart AirPlay services
- *   - LED/display updates via playback_events (reuses the same event types)
+ *   - Display updates via playback_events (reuses the same event types)
  *   - AVRCP metadata → PLAYBACK_EVENT_METADATA for display
  */
 
@@ -21,7 +21,6 @@
 #include "spiram_task.h"
 
 #include "audio_output.h"
-#include "dac.h"
 #include "playback_events.h"
 #include "settings.h"
 
@@ -68,11 +67,7 @@ static const char *TAG = "bt_a2dp";
 #define I2S_TASK_STACK 2560
 #define I2S_TASK_PRIO  7
 
-#if CONFIG_FREERTOS_UNICORE
-#define I2S_TASK_CORE 0
-#else
 #define I2S_TASK_CORE 1
-#endif
 
 /* ========================================================================== */
 /* BT App Task Types                                                          */
@@ -421,7 +416,8 @@ static void dec_configure(const esp_a2d_mcc_t *mcc) {
 
 static void dec_drain_queue(void) {
   esp_a2d_audio_buff_t *buf = NULL;
-  while (s_dec_queue != NULL && xQueueReceive(s_dec_queue, &buf, 0) == pdTRUE) {
+  while (s_dec_queue != NULL &&
+         xQueueReceive(s_dec_queue, (void *)&buf, 0) == pdTRUE) {
     esp_a2d_audio_buff_free(buf);
   }
 }
@@ -451,7 +447,7 @@ static void bt_dec_task(void *arg) {
   }
   while (true) {
     esp_a2d_audio_buff_t *buf = NULL;
-    if (xQueueReceive(s_dec_queue, &buf, portMAX_DELAY) != pdTRUE) {
+    if (xQueueReceive(s_dec_queue, (void *)&buf, portMAX_DELAY) != pdTRUE) {
       continue;
     }
     xSemaphoreTake(s_dec_lock, portMAX_DELAY);
@@ -492,7 +488,7 @@ static void bt_a2dp_audio_data_cb(esp_a2d_conn_hdl_t conn_hdl,
     return;
   }
   if (s_dec_queue == NULL || buf->data_len == 0U ||
-      xQueueSend(s_dec_queue, &buf, 0) != pdTRUE) {
+      xQueueSend(s_dec_queue, (const void *)&buf, 0) != pdTRUE) {
     if (s_dec_drops++ % 100U == 0U) {
       ESP_LOGW(TAG, "Decoder queue full, dropping (%" PRIu32 " so far)",
                s_dec_drops);
@@ -711,7 +707,7 @@ static void bt_a2dp_evt_handler(uint16_t event, void *param) {
       // Start BT playback
       i2s_task_start();
 
-      // LED/display: show connected state
+      // Display: show connected state
       playback_events_emit(PLAYBACK_SOURCE_BLUETOOTH, PLAYBACK_EVENT_CONNECTED,
                            NULL);
 
@@ -737,7 +733,7 @@ static void bt_a2dp_evt_handler(uint16_t event, void *param) {
       // Stop BT playback
       i2s_task_stop();
 
-      // LED/display: show disconnected state
+      // Display: show disconnected state
       playback_events_emit(PLAYBACK_SOURCE_BLUETOOTH,
                            PLAYBACK_EVENT_DISCONNECTED, NULL);
 
@@ -1182,12 +1178,11 @@ static void bt_avrc_ct_cb(esp_avrc_ct_cb_event_t event,
 /* AVRCP Target — handle volume commands from source device                   */
 /* ========================================================================== */
 
-// Apply an AVRCP volume (0-127, mapped to -30..0 dB) to the DAC and to the
-// software gain, and return it in dB. As on USB, the bottom of the phone's
-// slider is silence in software rather than just -30 dB.
+// Apply an AVRCP volume (0-127, mapped to -30..0 dB) to the software gain,
+// and return it in dB. The bottom of the phone's slider is silence in
+// software rather than just -30 dB.
 static float bt_apply_volume(uint8_t volume) {
   float volume_db = ((float)volume / 127.0f) * 30.0f - 30.0f;
-  dac_set_volume(volume_db);
   atomic_store(
       &s_volume_q15,
       volume == 0 ? 0 : (int32_t)(32768.0f * powf(10.0f, volume_db / 20.0f)));

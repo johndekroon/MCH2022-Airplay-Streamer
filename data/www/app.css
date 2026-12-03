@@ -1,6 +1,6 @@
 /* Shared by the settings pages. The frame around them (navigation, status
-   strip, log drawer) styles itself from shell.js, so the Equaliser and
-   HybridFlow pages can keep their own styles. */
+   strip, log drawer) styles itself from shell.js, so the Equaliser page can
+   keep its own styles. */
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:-apple-system,system-ui,sans-serif;background:linear-gradient(135deg,#1a1a2e 0%,#16213e 100%);background-attachment:fixed;min-height:100vh;padding:20px;color:#fff}
 .page{max-width:1400px}

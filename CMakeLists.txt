@@ -1,4 +1,4 @@
-# AirPlay 2 Receiver for ESP32
+# AirPlay receiver for the MCH2022 badge
 cmake_minimum_required(VERSION 3.22.1)
 
 # Read firmware version from version.txt, then tag it with the commit it was
@@ -64,34 +64,3 @@ endif()
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(airplay2-receiver VERSION ${PROJECT_VER})
-
-include(cmake/fix_usb_device_uac_platformio.cmake)
-
-# Build a SPIFFS image from data/ and flash it alongside the firmware.
-# Partition label "storage" matches partitions.csv. Used by:
-#   - components/dac_tas57xx/ (HybridFlow DAC firmware)
-#   - components/display/     (ST7789 background image)
-# Flash firmware + SPIFFS together with: idf.py build flash
-#
-# data/ is staged through a script that gzips the pages first: raw, the web UI
-# alone overflows the 188 KB SPIFFS partition on a 4 MB board.
-set(spiffs_image_dir "${CMAKE_BINARY_DIR}/spiffs_image")
-set(spiffs_stage_args "")
-# Both DAC drivers keep their DSP images in hf/, so each build carries only the
-# family it can actually load.
-if(NOT CONFIG_DAC_TAS57XX)
-  list(APPEND spiffs_stage_args --exclude "hf/base-hf*.bin"
-       --exclude "hf/tas57xx_fw*.bin")
-endif()
-if(NOT CONFIG_DAC_TAS58XX)
-  list(APPEND spiffs_stage_args --exclude "hf/tas5825m_fw*.bin")
-endif()
-if(NOT CONFIG_WEB_UI_EMBEDDED)
-add_custom_target(
-  spiffs_image_stage ALL
-  COMMAND ${PYTHON} "${CMAKE_SOURCE_DIR}/scripts/gen_spiffs_image.py"
-          ${spiffs_stage_args} "${CMAKE_SOURCE_DIR}/data" "${spiffs_image_dir}"
-  VERBATIM)
-spiffs_create_partition_image(storage "${spiffs_image_dir}" FLASH_IN_PROJECT
-                              DEPENDS spiffs_image_stage)
-endif()

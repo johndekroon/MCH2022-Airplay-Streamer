@@ -7,7 +7,9 @@
 #include "sdkconfig.h"
 #include <stdbool.h>
 
-#if defined(CONFIG_ETH_W5500_ENABLED) || defined(CONFIG_ETH_USE_OPENETH)
+// Ethernet exists only in the emulator build (QEMU's OpenCores MAC); on the
+// badge these are stubs.
+#ifdef CONFIG_ETH_USE_OPENETH
 
 esp_err_t ethernet_init(void);
 bool ethernet_is_connected(void);
@@ -42,4 +44,4 @@ static inline void ethernet_set_hostname(const char *device_name) {
   (void)device_name;
 }
 
-#endif // CONFIG_ETH_W5500_ENABLED || CONFIG_ETH_USE_OPENETH
+#endif // CONFIG_ETH_USE_OPENETH

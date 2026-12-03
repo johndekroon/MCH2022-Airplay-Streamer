@@ -36,7 +36,7 @@
  * playback once its operator has approved the device.
  *
  * Only one audio source can drive the output at a time.  Sendspin announces
- * itself unavailable while AirPlay, Bluetooth or USB owns it, which is the
+ * itself unavailable while AirPlay or Bluetooth owns it, which is the
  * protocol's own answer to an external source taking the speaker.
  */
 

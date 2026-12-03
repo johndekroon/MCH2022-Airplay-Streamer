@@ -42,26 +42,6 @@
 <div id='ss-msg' class='msg'></div></div>
 </div>
 </div>
-<div class='card' id='auracast' hidden><h2>Auracast</h2>
-<div class='form-group'><label for='au-enable'>Bluetooth broadcast (LE Audio)</label>
-<div class='row'><select id='au-enable' onchange='saveAu({enabled:this.value==="1"},this)'>
-<option value='0'>Off</option>
-<option value='1'>Play when idle</option>
-</select></div>
-<p class='hint'>Plays an Auracast broadcast whenever nothing else does. AirPlay and Sendspin take the speaker over and hand it back when they stop.</p></div>
-<div class='form-group'><label for='au-target'>Broadcast</label>
-<div class='row'><select id='au-target' onchange='saveAu({target:+this.value},this)'>
-<option value='-1'>Strongest found</option>
-</select>
-<button class='btn btn-secondary' id='au-find' onclick='findAu()'>Find</button></div></div>
-<div class='form-group'><label for='au-code'>Broadcast Code</label>
-<div class='row'><input type='password' id='au-code' maxlength='16' placeholder='For encrypted broadcasts'>
-<button class='btn btn-primary' id='au-code-btn' onclick='saveAu({code:$("au-code").value},this)'>Save</button></div>
-<p class='hint' id='au-code-hint'>Up to 16 characters. Leave empty and save to clear it.</p></div>
-<div class='kv'>
-<div><label>State</label><span id='au-state'>-</span></div>
-<div><label>Receiving</label><span id='au-rx'>-</span></div>
-</div></div>
 <div class='card' id='audio'><h2>Audio</h2>
 <div class='form-group' id='chan-group'><label for='chan-mode' id='chan-label'>Output channel</label>
 <div class='row'><select id='chan-mode' onchange='saveChannel()'>
@@ -71,59 +51,20 @@
 <option value='3'>Mono (L+R)</option>
 </select></div>
 <p class='hint' id='chan-hint'>Which channel this speaker plays. Two speakers can make a stereo pair, one playing left and one right.</p></div>
-<p class='hint' id='chan-fixed' hidden>The amplifier wiring fixes which channel each output plays; the Equaliser routes them.</p>
-<div class='form-group' id='amp-box' hidden>
-<div class='form-group' id='pbtl-group' hidden><label for='pbtl-mode' id='pbtl-label'>Amplifier wiring</label>
-<div class='row'><select id='pbtl-mode' onchange='saveWiring("pbtl")'>
-<option value='0'>Stereo (BTL)</option>
-<option value='1'>Bridged mono (PBTL)</option>
-</select></div>
-<p class='hint' id='pbtl-hint' hidden>Fixed by this board's configuration.</p></div>
-<div class='form-group' id='dual-group' hidden><label for='dual-mode'>Second amplifier wiring</label>
-<div class='row'><select id='dual-mode' onchange='saveWiring("dual")'>
-<option value='1'>Bridged mono (PBTL)</option>
-<option value='0'>Stereo (BTL)</option>
-</select></div></div>
-<p class='hint' id='wiring-hint'>Must match how the speakers are wired. A change asks before it is saved and takes effect after a restart; rewire with the power off.</p>
-</div>
-<div class='form-group' id='pd-group' hidden><label for='pd-volts'>USB-C supply</label>
-<div class='row'><select id='pd-volts' onchange='saveVolts()'></select></div>
-<p class='hint'>Lower it if the speaker cannot take the power: about 3, 9, 15, 22 or 39&nbsp;W into 4&nbsp;&Omega; at 5 to 20&nbsp;V.</p></div>
-<div class='form-group' id='gain-group' hidden><label for='gain-db'>Digital gain</label>
-<div class='row'><select id='gain-db' onchange='saveGain()'></select></div>
-<p class='hint' id='gain-hint'></p></div>
-<div class='form-group' id='again-group' hidden><label for='again-db'>Analog gain</label>
-<div class='row'><select id='again-db' onchange='saveAnalog()'></select></div>
-<p class='hint' id='again-hint'></p></div>
 <div class='actions' id='eq-links'></div>
 </div>
 <div class='card'><h2>Firmware</h2>
-<div class='kv' style='margin-bottom:14px'>
+<div class='kv'>
 <div class='full'><label>Running</label><span id='i-fw'>-</span></div>
 </div>
-<div id='ota-form'>
-<div class='file-row'><input type='file' id='fw-file' accept='.bin' hidden>
-<button class='btn btn-secondary' onclick='$("fw-file").click()'>Choose file</button>
-<span class='file-name' id='fw-name'>No file selected</span></div>
-<div class='actions'><button class='btn btn-primary' id='ota-btn' onclick='startOTA()' disabled>Install and restart</button></div>
-<div class='progress' id='ota-bar' hidden><div></div></div>
-<div id='ota-msg' class='msg'></div>
-<p class='hint'>The app image (<code>.bin</code>) only. The web pages live in a separate partition that this does not update.</p>
-</div>
-<p class='hint' id='ota-none' hidden>This board has no second firmware slot, so it cannot update itself over the network. Install new firmware through its recovery mode instead.</p>
 </div>
 <div class='card'><h2>Device</h2>
 <div class='kv'>
 <div><label>Uptime</label><span id='i-up'>-</span></div>
 <div><label>Free memory</label><span id='i-heap'>-</span></div>
 <div><label>Last reset</label><span id='i-reset'>-</span></div>
-<div id='i-supply-row' hidden><label>Supply</label><span id='i-supply'>-</span></div>
 </div>
 <div class='actions'><button class='btn btn-danger' onclick='Shell.restart()'>Restart</button></div>
-</div>
-<div class='card'><h2>LED</h2>
-<div class='form-group'><label for='led'>Brightness</label>
-<div class='slider-row'><input type='range' id='led' min='0' max='255' value='128'><span id='led-pct'>50%</span></div></div>
 </div>
 </div></main>
 <script>
@@ -131,180 +72,22 @@ var $=function(id){return document.getElementById(id);};
 function msg(id,txt,type){var e=$(id);e.className='msg '+type;e.textContent=txt;}
 
 /* ---- audio ---- */
-var chanLocked=false,dualDevices=1;
-var wiring={pbtl:false,dual:true};
-var WARN={
-  pbtl:{1:'Bridge the primary amplifier?\n\nIt is reconfigured as PBTL mono: its OUT_A and OUT_B terminals must be bridged together and wired to a single driver.\n\nPower off and rewire.',
-        0:'Unbridge the primary amplifier?\n\nIt runs as a stereo BTL pair, driving two separate speakers.\n\nIf OUT_A and OUT_B are still bridged for PBTL you MUST un-bridge them first — leaving them shorted drives the two outputs against each other and can damage the amplifier and its output filters.'},
-  dual:{1:'Bridge the second amplifier?\n\nIt is reconfigured as PBTL mono: its OUT_A and OUT_B terminals must be bridged together and wired to a single driver.\n\nPower off and rewire.',
-        0:'Unbridge the second amplifier?\n\nIt runs as a stereo BTL pair, driving two separate speakers.\n\nIf OUT_A and OUT_B are still bridged for PBTL you MUST un-bridge them first — leaving them shorted drives the two outputs against each other and can damage the amplifier and its output filters.'}
-};
-
-/* With two amps the DAC configuration fixes the routing, so per-output
-   channel selection has no meaning. */
-function applyChan(){
-  var fixed=chanLocked||dualDevices>1;
-  $('chan-group').hidden=fixed;
-  $('chan-fixed').hidden=!fixed;
-}
 async function loadChannel(){
   try{var d=await Shell.get('/api/audio/channel');
-    $('chan-mode').value=String(d.mode);chanLocked=!!d.locked;
-    /* When the DSP crosses the two outputs over into one speaker there is
-       no stereo to pass through, so the choice is which input feeds it. */
-    if(d.dsp){var o=$('chan-mode').options;
-      $('chan-label').textContent='Input channel';
-      o[0].text='Both (L+R)/2';o[3].text='Both (L+R)/2';
-      $('chan-hint').textContent='Which input channel feeds the speaker.';}}
+    $('chan-mode').value=String(d.mode);}
   catch(e){console.warn('Could not load the channel mode',e);}
-  applyChan();
 }
 async function saveChannel(){
   var sel=$('chan-mode');
   try{var d=await Shell.post('/api/audio/channel',{mode:Number(sel.value)});
     if(!d.success)throw new Error(d.error);
-    /* The firmware may keep stereo whatever was asked for. */
-    if(typeof d.mode==='number')sel.value=String(d.mode);
-    chanLocked=!!d.locked;applyChan();
     Shell.tick(sel,true);}
   catch(e){Shell.tick(sel,false,e.message);}
-}
-
-/* The supply and the two gains. The supply and the analog gain are the
-   board's to choose until set by hand; the analog gain matches the supply.
-   The digital gain caps full volume. */
-function showGain(g){
-  var h='',v;
-  for(v=0;v>=g.min_db;v-=0.5)
-    h+="<option value='"+v+"'>"+Shell.db(v)+'</option>';
-  $('gain-db').innerHTML=h;
-  $('gain-db').value=String(g.db);
-  $('gain-hint').textContent='The level full volume reaches. The EQ page'+
-    ' shows the room its boosts leave.';
-  $('gain-group').hidden=false;
-  showAnalog(g);
-}
-function showAnalog(g){
-  var rec={},h='',v,auto=g.analog_auto,known=g.clean_db!==undefined,hint;
-  (g.recommended||[]).forEach(function(r){rec[r.db]=r.volts;});
-  h+="<option value='auto'>Automatic"+(auto?' ('+Shell.db(g.analog_db)+')':'')+
-     '</option>';
-  for(v=0;v>=g.analog_min_db;v-=0.5)
-    h+="<option value='"+v+"'>"+Shell.db(v)+
-       (rec[v]?' (clean on '+rec[v]+' V)':'')+'</option>';
-  $('again-db').innerHTML=h;
-  $('again-db').value=auto?'auto':String(g.analog_db);
-  if(auto&&known){
-    hint='Automatic: matches the '+g.supply_mv/1000+' V supply.';
-    if(g.clean_db<g.analog_min_db)hint+=' That is below what the amplifier'+
-      ' can match, so loud passages clip.';
-  }else if(auto)hint='Automatic: the board cannot read its supply, so it'+
-    ' plays at its default.';
-  else{
-    hint='Set by hand. Automatic matches the supply.';
-    if(known&&g.db+g.analog_db>g.clean_db)hint+=' With the digital gain'+
-      ' above '+Shell.db(g.clean_db)+' in all, loud passages clip on '+
-      g.supply_mv/1000+' V.';
-  }
-  $('again-hint').textContent=hint;
-  $('again-group').hidden=false;
-}
-/* What the board is getting and what the charger offers go in the choices
-   themselves. */
-function showSupply(p){
-  var offered={},h='',now=p.supply_mv>0?p.supply_mv/1000:0,auto;
-  (p.offers||[]).forEach(function(o){offered[o.volts]=o.ma;});
-  /* Firmware from before the automatic choice does not report one. */
-  if(p.auto!==undefined){
-    auto=now?' ('+now+' V'+(p.attached&&!p.pd?', no USB-PD':'')+')':
-         ' (supply unknown)';
-    h+="<option value='auto'>Automatic"+(p.auto?auto:'')+'</option>';
-  }
-  (p.choices||[]).slice().reverse().forEach(function(c){
-    var t=c+' V';
-    if(p.pd)t+=offered[c]?' — '+(offered[c]/1000).toFixed(1)+' A':' (not offered)';
-    /* A charger that cannot give the voltage asked for gives less. */
-    if(!p.auto&&c===p.volts&&now&&now!==c)t+=', getting '+now+' V';
-    h+="<option value='"+c+"'>"+t+'</option>';
-  });
-  $('pd-volts').innerHTML=h;
-  $('pd-volts').value=p.auto?'auto':String(p.volts);
-  $('pd-group').hidden=false;
-}
-async function loadPower(pd){
-  try{showGain(await Shell.get('/api/audio/digital-gain'));}
-  catch(e){console.warn('Could not load the digital gain',e);}
-  if(!pd)return;
-  try{showSupply(await Shell.get('/api/power/usb-pd'));}
-  catch(e){
-    /* A board whose trigger is not answering still reports its choices. */
-    if(e.data&&e.data.choices)showSupply(e.data);
-    else console.warn('Could not load the USB-C supply',e);}
-}
-async function saveGain(){
-  var sel=$('gain-db');
-  try{showGain(await Shell.post('/api/audio/digital-gain',
-                                {db:Number(sel.value)}));
-    Shell.tick(sel,true);}
-  catch(e){Shell.tick(sel,false,e.message);loadPower(false);}
-}
-async function saveAnalog(){
-  var sel=$('again-db'),v=sel.value;
-  try{showGain(await Shell.post('/api/audio/digital-gain',
-                                v==='auto'?{analog_auto:true}:
-                                {analog_db:Number(v)}));
-    Shell.tick(sel,true);}
-  catch(e){Shell.tick(sel,false,e.message);loadPower(false);}
-}
-async function saveVolts(){
-  var sel=$('pd-volts'),v=sel.value;
-  sel.disabled=true;
-  try{showSupply(await Shell.post('/api/power/usb-pd',
-                                  v==='auto'?{auto:true}:{volts:Number(v)}));
-    Shell.tick(sel,true);}
-  catch(e){Shell.tick(sel,false,e.message);}
-  sel.disabled=false;
-  /* An automatic analog gain follows the new supply. */
-  loadPower(false);
-}
-
-async function loadWiring(){
-  try{var p=await Shell.get('/api/audio/pbtl');
-    wiring.pbtl=!!p.pbtl;$('pbtl-mode').value=p.pbtl?'1':'0';
-    $('pbtl-mode').disabled=!!p.forced;$('pbtl-hint').hidden=!p.forced;
-    $('pbtl-group').hidden=false;$('amp-box').hidden=false;}
-  catch(e){console.warn('Could not load the primary amplifier wiring',e);}
-  try{var d=await Shell.get('/api/audio/dual');
-    if(d.success&&d.devices>1){dualDevices=d.devices;wiring.dual=!!d.pbtl;
-      $('dual-mode').value=d.pbtl?'1':'0';
-      $('dual-group').hidden=false;$('amp-box').hidden=false;
-      $('pbtl-label').textContent='Primary amplifier wiring';}}
-  catch(e){console.warn('Could not load the second amplifier wiring',e);}
-  /* Nothing to rewire when the board fixes the only amplifier. */
-  $('wiring-hint').hidden=$('pbtl-mode').disabled&&$('dual-group').hidden;
-  applyChan();
-}
-async function saveWiring(which){
-  var sel=$(which+'-mode'),v=Number(sel.value),pbtl=v===1;
-  var undo=function(){sel.value=wiring[which]?'1':'0';};
-  if(pbtl===wiring[which])return;
-  if(!confirm(WARN[which][v])){undo();return;}
-  try{var d=await Shell.post('/api/audio/'+which,{pbtl:pbtl});
-    if(!d.success)throw new Error(d.error);
-    wiring[which]=pbtl;Shell.tick(sel,true,'Saved; rewire, then restart');
-    Shell.refresh();}
-  catch(e){undo();Shell.tick(sel,false,e.message);}
 }
 
 Shell.info().then(async function(i){
   await loadChannel();
-  /* Only a TAS58xx build registers the wiring; asking anyway logs a
-     warning on the device for every page load. */
-  if(i.dual_supported)await loadWiring();
   loadLinks(i);
-  /* Only a TAS58xx build has a digital gain, and only a USB-C board a
-     supply. */
-  if(i.dual_supported)await loadPower(i.usb_pd_supported);
 }).catch(function(){});
 
 /* ---- playback ---- */
@@ -377,51 +160,6 @@ Shell.info().then(async function(i){
 }).catch(function(){});
 
 
-/* ---- Auracast ---- */
-var auTarget=-1;
-function auShow(d){
-  $('au-enable').value=d.enabled?'1':'0';
-  auTarget=d.target;
-  var sel=$('au-target'),have=false;
-  for(var k=0;k<sel.options.length;k++)if(+sel.options[k].value===d.target)have=true;
-  if(!have&&d.target>=0){var o=Shell.el('option','','0x'+d.target.toString(16));o.value=d.target;sel.appendChild(o);}
-  sel.value=d.target;
-  var st=d.state;
-  if(d.playing)st='playing'+(d.source.name?' "'+d.source.name+'"':'');
-  else if(d.blocked)st='paused for '+(d.blocked&1?'AirPlay':'Sendspin');
-  if(d.need_code)st+=' (encrypted: needs a Broadcast Code)';
-  if(d.bad_code)st+=' (Broadcast Code does not fit)';
-  $('au-state').textContent=st;
-  var n=d.stats,a=d.audio;
-  $('au-rx').textContent=a&&n.sdus?(a.sample_rate/1000)+' kHz, '+a.bis_received+' BIS, '+
-    (100*n.sdus/(n.sdus+n.concealed)).toFixed(1)+'% of frames, '+n.buffered_ms+' ms buffered':'-';
-  $('au-code-hint').textContent=d.has_code?'A code is set. Save an empty field to clear it.':
-    'Up to 16 characters. Leave empty and save to clear it.';
-}
-async function loadAu(){try{auShow(await Shell.get('/api/auracast'));}catch(e){}}
-async function saveAu(body,el){
-  try{var d=await Shell.post('/api/auracast',body);
-    if(!d.success)throw new Error(d.error);
-    if(body.code!=null)$('au-code').value='';
-    auShow(d);Shell.tick(el,true);}
-  catch(e){Shell.tick(el,false,e.message);loadAu();}
-}
-async function findAu(){
-  var b=$('au-find');b.disabled=true;
-  try{var d=await Shell.get('/api/auracast/sources'),sel=$('au-target');
-    while(sel.options.length>1)sel.remove(1);
-    d.sources.forEach(function(s){var o=Shell.el('option','',
-      (s.name||'(no name)')+' \u00b7 0x'+s.broadcast_id.toString(16)+' \u00b7 '+s.rssi+' dBm');
-      o.value=s.broadcast_id;sel.appendChild(o);});
-    sel.value=auTarget;Shell.tick(b,true,d.sources.length+' found');}
-  catch(e){Shell.tick(b,false,e.message);}
-  b.disabled=false;
-}
-Shell.info().then(function(i){
-  if(!i.auracast_supported)return;
-  $('auracast').hidden=false;loadAu();setInterval(loadAu,5000);
-}).catch(function(){});
-
 /* ---- device ---- */
 function uptime(s){if(s==null)return '-';var d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);
   return (d?d+'d ':'')+(d||h?h+'h ':'')+m+'m';}
@@ -430,20 +168,14 @@ function a(href,text){var e=Shell.el('a','btn btn-secondary',text);e.href=href;r
 function showInfo(i){
   $('setup-card').hidden=!!(i.wifi_connected||i.eth_connected);
   $('i-fw').textContent=i.firmware_version||'-';
-  /* Older firmware does not say, and can always update itself. */
-  $('ota-form').hidden=i.ota===false;$('ota-none').hidden=i.ota!==false;
   $('i-up').textContent=uptime(i.uptime_s);
   $('i-heap').textContent=Math.round(i.free_heap/1024)+' KB';
   $('i-reset').textContent=i.reset_reason||'-';
-  /* Only a TAS58xx board that can read its supply reports one. */
-  $('i-supply-row').hidden=!(i.supply_mv>0);
-  if(i.supply_mv>0)$('i-supply').textContent=(i.supply_mv/1000).toFixed(1)+' V';
 }
 
 function loadLinks(i){
   var links=$('eq-links');links.textContent='';
-  if(i.eq_supported||i.sub_supported)links.appendChild(a('/bq','Equaliser'));
-  if(i.hf1_supported||i.hf3_supported)links.appendChild(a('/hf','HybridFlow tuning'));
+  if(i.eq_supported)links.appendChild(a('/bq','Equaliser'));
 }
 
 Shell.info().then(showInfo).catch(function(){});
@@ -451,45 +183,4 @@ setInterval(function(){
   if(document.hidden)return;
   Shell.get('/api/system/info').then(function(d){showInfo(d.info);}).catch(function(){});
 },30000);
-
-/* ---- system ---- */
-
-$('fw-file').onchange=function(){var f=this.files[0];
-  $('fw-name').textContent=f?f.name+' ('+Math.round(f.size/1024)+' KB)':'No file selected';
-  $('ota-btn').disabled=!f;};
-/* XMLHttpRequest rather than fetch, for the upload progress. */
-function startOTA(){
-  var f=$('fw-file').files[0];if(!f)return;
-  if(!confirm('Install '+f.name+' and restart?\n\nPlayback stops while it installs.'))return;
-  $('ota-btn').disabled=true;
-  var bar=$('ota-bar');bar.hidden=false;
-  msg('ota-msg','Uploading…','info');
-  var x=new XMLHttpRequest();
-  x.open('POST','/api/ota/update');
-  x.setRequestHeader('Content-Type','application/octet-stream');
-  x.upload.onprogress=function(e){
-    if(e.lengthComputable)bar.firstChild.style.width=(100*e.loaded/e.total).toFixed(1)+'%';};
-  x.onload=function(){
-    if(x.status===200){msg('ota-msg','Installed. Restarting…','ok');
-      Shell.waitForRestart('Installed; restarting… the page reloads when the device is back.');}
-    else{msg('ota-msg','Not installed: '+(x.responseText||('HTTP '+x.status)),'err');
-      $('ota-btn').disabled=false;}};
-  /* The device restarts as soon as it has answered, which can cut the
-     connection before the answer arrives. */
-  x.onerror=function(){msg('ota-msg','The connection closed; the device may be restarting.','info');
-    Shell.waitForRestart();};
-  x.send(f);
-}
-
-var led=$('led');
-function ledPct(){$('led-pct').textContent=Math.round(led.value/255*100)+'%';}
-led.oninput=ledPct;
-led.onchange=async function(){
-  try{var d=await Shell.post('/api/led/brightness',{brightness:Number(led.value)});
-    if(!d.success)throw new Error(d.error);Shell.tick($('led-pct'),true);}
-  catch(e){Shell.tick($('led-pct'),false,e.message);}
-};
-Shell.get('/api/led/brightness').then(function(d){
-  if(d.success){led.value=d.brightness;ledPct();}}).catch(function(){});
-
 </script></body></html>

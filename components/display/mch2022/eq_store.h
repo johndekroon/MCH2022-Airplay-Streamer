@@ -21,7 +21,7 @@ float eq_store_gain(int mode, int band);
 void eq_store_set_gain(int mode, int band, float db);
 int eq_store_channel(void);
 void eq_store_set_channel(int channel);
-void eq_store_section(int slot, tas58xx_bq_t *out);
-void eq_store_set_section(int slot, const tas58xx_bq_t *bq);
+void eq_store_section(int slot, bq_t *out);
+void eq_store_set_section(int slot, const bq_t *bq);
 /** Write what changed to NVS. */
 void eq_store_save(void);

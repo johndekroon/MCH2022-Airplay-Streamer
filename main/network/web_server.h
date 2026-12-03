@@ -9,11 +9,8 @@
 #include <stdbool.h>
 
 /**
- * Web server for control panel
- * Provides:
- * - WiFi configuration
- * - Device name configuration
- * - OTA update
+ * Web server for the settings pages, the EQ page, the logs and the status
+ * API, and the endpoint Sendspin's WebSocket hangs off.
  */
 
 /**

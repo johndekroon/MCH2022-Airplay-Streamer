@@ -19,7 +19,7 @@ managed_components/
 /sdkconfig
 /sdkconfig.*
 
-# Local per-board overrides — see docs/boards/custom.md
+# Local config overrides, e.g. config/sdkconfig.user.mch2022-test
 config/sdkconfig.user.*
 
 #
@@ -29,20 +29,6 @@ user_platformio.ini
 .DS_Store
 **/.DS_Store
 
-# 8.8 MB reference doc — download from ti.com rather than tracking it
-components/dac_tas58xx/TAS58xx Tuning Guide.pdf
-
-# 106 KB of SPIFFS for a cosmetic image, on boards that mostly have no display
-# at all — it does not fit alongside the web UI in a 4 MB layout. Generate one
-# with components/display/make_background.py; the driver renders a blank
-# background without it. See docs/features/tft-display.md.
-data/bg/
-
-# flow3r: flash backups and partition dumps (scripts/flow3r_flash.py)
-backups/
-# Host UI renders and their LVGL build
-tests/round_ui/.build/
-tests/round_ui/out/
-tests/round_ui/sheet.png
+# Host UI renders
 tests/mch2022_ui/.build/
 tests/mch2022_ui/out/

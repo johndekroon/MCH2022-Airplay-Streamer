@@ -3,7 +3,7 @@
 
 #include "sdkconfig.h"
 
-#if defined(CONFIG_ETH_W5500_ENABLED) || defined(CONFIG_ETH_USE_OPENETH)
+#ifdef CONFIG_ETH_USE_OPENETH
 
 #include "ethernet.h"
 
@@ -11,36 +11,17 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
-#include "driver/gpio.h"
-#include "driver/spi_master.h"
 #include "esp_eth.h"
 #include "esp_eth_mac.h"
 #include "esp_eth_netif_glue.h"
 #include "esp_eth_phy.h"
 #include "esp_idf_version.h"
 #include "esp_mac.h"
-#include "board_utils.h"
-#include "iot_board.h"
-
-#ifdef CONFIG_ETH_W5500_ENABLED
-// The W5500 MAC/PHY driver moved out of esp_eth into its own managed
-// component (espressif/w5500) in ESP-IDF 6.0, which also split
-// eth_w5500_config_t's fields into a nested .base member.
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
-#include "esp_eth_mac_w5500.h"
-#include "esp_eth_phy_w5500.h"
-#define W5500_BASE(cfg) ((cfg).base)
-#else
-#include "esp_eth_mac_spi.h"
-#define W5500_BASE(cfg) (cfg)
-#endif
-#endif // CONFIG_ETH_W5500_ENABLED || CONFIG_ETH_USE_OPENETH
 
 #include <string.h>
 
 static const char *TAG = "ethernet";
 
-#define ETH_SPI_CLOCK_MHZ 20
 // lwIP DHCP hostnames are limited to 31 characters plus the trailing NUL.
 #define DHCP_HOSTNAME_MAX_LEN 31
 
@@ -84,71 +65,6 @@ static void eth_got_ip_handler(void *arg, esp_event_base_t event_base,
   }
 }
 
-#ifdef CONFIG_ETH_W5500_ENABLED
-// W5500 on the board's SPI bus.
-static esp_err_t new_mac_phy(esp_eth_mac_t **out_mac, esp_eth_phy_t **out_phy) {
-  // Hardware reset the W5500 before SPI communication
-#if BOARD_ETH_RST_GPIO >= 0
-  gpio_config_t rst_cfg = {
-      .pin_bit_mask = (1ULL << BOARD_ETH_RST_GPIO),
-      .mode = GPIO_MODE_OUTPUT,
-      .pull_up_en = GPIO_PULLUP_DISABLE,
-      .pull_down_en = GPIO_PULLDOWN_DISABLE,
-      .intr_type = GPIO_INTR_DISABLE,
-  };
-  gpio_config(&rst_cfg);
-  gpio_set_level(BOARD_ETH_RST_GPIO, 0);
-  vTaskDelay(pdMS_TO_TICKS(10));
-  gpio_set_level(BOARD_ETH_RST_GPIO, 1);
-  vTaskDelay(pdMS_TO_TICKS(10));
-  ESP_LOGI(TAG, "W5500 hardware reset complete (GPIO %d)", BOARD_ETH_RST_GPIO);
-#endif
-
-  // Configure SPI device for W5500 (bus already initialized by board.c)
-  spi_device_interface_config_t spi_devcfg = {
-      .mode = 0,
-      .clock_speed_hz = ETH_SPI_CLOCK_MHZ * 1000 * 1000,
-      .queue_size = 16,
-      .spics_io_num = BOARD_ETH_CS_GPIO,
-  };
-
-  eth_w5500_config_t w5500_config =
-      ETH_W5500_DEFAULT_CONFIG(BOARD_SPI_HOST, &spi_devcfg);
-  W5500_BASE(w5500_config).int_gpio_num = BOARD_ETH_INT_GPIO;
-#if BOARD_ETH_INT_GPIO < 0
-  W5500_BASE(w5500_config).poll_period_ms = 10;
-#else
-  // The W5500 driver registers its own per-pin handler, so the shared ISR
-  // service must already exist (boards without a fault pin don't install it).
-  board_gpio_isr_init();
-#endif
-
-  // Create MAC instance
-  eth_mac_config_t mac_config = ETH_MAC_DEFAULT_CONFIG();
-  mac_config.rx_task_stack_size = 4096;
-  esp_eth_mac_t *mac = esp_eth_mac_new_w5500(&w5500_config, &mac_config);
-  if (mac == NULL) {
-    ESP_LOGE(TAG, "Failed to create W5500 MAC");
-    return ESP_FAIL;
-  }
-
-  // Create PHY instance
-  eth_phy_config_t phy_config = ETH_PHY_DEFAULT_CONFIG();
-  phy_config.reset_gpio_num = -1; // We already did HW reset above
-  esp_eth_phy_t *phy = esp_eth_phy_new_w5500(&phy_config);
-  if (phy == NULL) {
-    ESP_LOGE(TAG, "Failed to create W5500 PHY");
-    mac->del(mac);
-    return ESP_FAIL;
-  }
-
-  *out_mac = mac;
-  *out_phy = phy;
-  ESP_LOGI(TAG, "W5500 (CS=%d, INT=%d, RST=%d)", BOARD_ETH_CS_GPIO,
-           BOARD_ETH_INT_GPIO, BOARD_ETH_RST_GPIO);
-  return ESP_OK;
-}
-#else
 // The OpenCores Ethernet MAC that QEMU emulates (-nic user,model=open_eth),
 // with its own PHY: for testing the firmware in an emulator.
 static esp_err_t new_mac_phy(esp_eth_mac_t **out_mac, esp_eth_phy_t **out_phy) {
@@ -172,21 +88,12 @@ static esp_err_t new_mac_phy(esp_eth_mac_t **out_mac, esp_eth_phy_t **out_phy) {
   ESP_LOGI(TAG, "OpenCores Ethernet (emulator)");
   return ESP_OK;
 }
-#endif
 
 esp_err_t ethernet_init(void) {
   if (s_eth_handle != NULL) {
     ESP_LOGW(TAG, "Ethernet already initialized");
     return ESP_OK;
   }
-
-#ifdef CONFIG_ETH_W5500_ENABLED
-  // Verify SPI bus is ready (board.c must have initialized it)
-  if (iot_board_get_handle(BOARD_SPI_ETH_ID) == NULL) {
-    ESP_LOGE(TAG, "SPI bus not initialized — cannot init W5500");
-    return ESP_ERR_INVALID_STATE;
-  }
-#endif
 
   // Ensure netif and event loop are initialized
   esp_err_t ret = esp_netif_init();
@@ -229,7 +136,7 @@ esp_err_t ethernet_init(void) {
     return ret;
   }
 
-  // Neither the W5500 nor the emulated MAC has a factory address: derive one
+  // The emulated MAC has no factory address: derive one
   // from the ESP32's base MAC
   uint8_t eth_mac[6];
   esp_read_mac(eth_mac, ESP_MAC_ETH);
@@ -309,4 +216,4 @@ void ethernet_get_mac_str(char *mac_str, size_t len) {
   }
 }
 
-#endif // CONFIG_ETH_W5500_ENABLED || CONFIG_ETH_USE_OPENETH
+#endif // CONFIG_ETH_USE_OPENETH

@@ -5,10 +5,6 @@
 
 #include "sdkconfig.h"
 
-#ifndef CONFIG_SOFTWARE_EQ
-#error "The MCH2022 equaliser plays through the software EQ: CONFIG_SOFTWARE_EQ"
-#endif
-
 #include "audio_eq.h"
 
 #include "esp_log.h"
@@ -21,7 +17,7 @@ static const char *TAG = "eq_store";
 #define NVS_NS "eq"
 
 // A Pro section as kept in NVS: what the menu can set, 16 bytes rather than
-// the 48 of a tas58xx_bq_t.
+// the 48 of a bq_t.
 typedef struct {
   uint8_t type, sub, reserved[2];
   float freq_hz, gain_db, q;
@@ -32,11 +28,11 @@ static struct {
   int channel; // Pro: 0 both, 1 left, 2 right
   float simple[EQ_SIMPLE_BANDS];
   float advanced[EQ_ADVANCED_BANDS];
-  tas58xx_bq_t pro[2][EQ_SLOTS];
+  bq_t pro[2][EQ_SLOTS];
   bool dirty;
 } s;
 
-static void pack(const tas58xx_bq_t *bq, packed_bq_t *p) {
+static void pack(const bq_t *bq, packed_bq_t *p) {
   memset(p, 0, sizeof(*p));
   p->type = bq->type;
   p->sub = bq->sub;
@@ -45,8 +41,8 @@ static void pack(const tas58xx_bq_t *bq, packed_bq_t *p) {
   p->q = bq->q;
 }
 
-static void unpack(const packed_bq_t *p, tas58xx_bq_t *bq) {
-  tas58xx_bq_init_bypass(bq);
+static void unpack(const packed_bq_t *p, bq_t *bq) {
+  bq_init_bypass(bq);
   bq->type = p->type;
   bq->sub = p->sub;
   bq->freq_hz = p->freq_hz;
@@ -57,7 +53,7 @@ static void unpack(const packed_bq_t *p, tas58xx_bq_t *bq) {
 // Play the current mode: Simple and Advanced on both channels alike, Pro
 // ganged unless a channel of its own is being tuned.
 static void apply(void) {
-  tas58xx_bq_t chain[EQ_SLOTS];
+  bq_t chain[EQ_SLOTS];
   esp_err_t err = ESP_OK;
   if (s.mode == EQ_MODE_PRO) {
     audio_eq_set_ganged(s.channel == 0);
@@ -82,7 +78,7 @@ static void apply(void) {
 void eq_store_init(void) {
   for (int c = 0; c < 2; c++) {
     for (int i = 0; i < EQ_SLOTS; i++) {
-      tas58xx_bq_init_bypass(&s.pro[c][i]);
+      bq_init_bypass(&s.pro[c][i]);
     }
   }
   nvs_handle_t h;
@@ -152,11 +148,11 @@ void eq_store_set_channel(int channel) {
 }
 
 // Both channels share the left chain; Right edits the right one.
-void eq_store_section(int slot, tas58xx_bq_t *out) {
+void eq_store_section(int slot, bq_t *out) {
   *out = s.pro[s.channel == 2 ? 1 : 0][slot];
 }
 
-void eq_store_set_section(int slot, const tas58xx_bq_t *bq) {
+void eq_store_set_section(int slot, const bq_t *bq) {
   s.pro[s.channel == 2 ? 1 : 0][slot] = *bq;
   s.dirty = true;
   apply();

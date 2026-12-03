@@ -7,8 +7,6 @@
 
 #include "audio_delay.h"
 #include "audio_resample.h"
-#include "dac.h"
-#include "led.h"
 #include "settings.h"
 #include "driver/i2s_std.h"
 #include "driver/gpio.h"
@@ -21,26 +19,9 @@
 #include <inttypes.h>
 #include <stdlib.h>
 #include <string.h>
-#ifdef CONFIG_DAC_TAS58XX
-#include "dac_tas58xx.h"
-#endif
-#ifdef CONFIG_DAC_TAS57XX
-#include "dac_tas57xx.h"
-#endif
-#ifdef CONFIG_AUDIO_EQ
 #include "audio_eq.h"
-#endif
-#ifdef CONFIG_SOFTWARE_EQ_AB
-#include "eq_ab.h"
-#endif
 
 // SIDE NOTE; providing power from GPIO pins is capped ~20mA.
-#if CONFIG_I2S_GND_IO >= 0
-#define I2S_GND_PIN CONFIG_I2S_GND_IO
-#endif
-#if CONFIG_I2S_VCC_IO >= 0
-#define I2S_VCC_PIN CONFIG_I2S_VCC_IO
-#endif
 
 #define TAG           "audio_output"
 #define I2S_SCK_PIN   CONFIG_I2S_SCK_IO
@@ -60,37 +41,23 @@
 // Sample words on the I2S line. 16-bit words are made in place in the
 // source's buffer; 32-bit ones carry the EQ and the volume to the DAC
 // unrounded, the only rounding being into the word itself.
-#ifdef CONFIG_I2S_32BIT_OUTPUT
-#define OUT_WORD_BITS I2S_DATA_BIT_WIDTH_32BIT
-#define OUT_WORD_SIZE sizeof(int32_t)
-#else
-#define OUT_WORD_BITS I2S_DATA_BIT_WIDTH_16BIT
-#define OUT_WORD_SIZE sizeof(int16_t)
-#endif
+#define OUT_WORD_BITS   I2S_DATA_BIT_WIDTH_16BIT
+#define OUT_WORD_SIZE   sizeof(int16_t)
 #define OUT_FRAME_BYTES (2 * OUT_WORD_SIZE)
 
 // Philips I2S unless the DAC is set up for left-justified data.
-#ifdef CONFIG_I2S_FORMAT_LEFT_JUSTIFIED
-#define I2S_SLOT_CONFIG(bits) \
-  I2S_STD_MSB_SLOT_DEFAULT_CONFIG(bits, I2S_SLOT_MODE_STEREO)
-#else
 #define I2S_SLOT_CONFIG(bits) \
   I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(bits, I2S_SLOT_MODE_STEREO)
-#endif
 
 /* Max output frames after resampling one input frame */
 #define MAX_RESAMPLE_FRAMES \
   ((size_t)((FRAME_SAMPLES + 2) * ((double)OUTPUT_RATE / 44100) + 16))
 
-#if CONFIG_FREERTOS_UNICORE
-#define PLAYBACK_CORE 0
-#else
 #define PLAYBACK_CORE 1
-#endif
 
 static i2s_chan_handle_t tx_handle;
 // OUTPUT_RATE is only the boot/idle rate: the clock is retuned to follow
-// whichever source is active, so AirPlay and UAC each run native.
+// whichever source is active, so AirPlay and Bluetooth each run native.
 static volatile uint32_t s_output_rate = OUTPUT_RATE;
 static volatile uint32_t s_pending_output_rate = 0;
 static volatile bool flush_requested = false;
@@ -100,11 +67,7 @@ static volatile int source_rate = 44100;
 static volatile bool resample_reinit_needed = false;
 /* A bridged amplifier plays only the left I2S channel, so a board wired that
  * way starts on the sum rather than on half of the music. */
-#ifdef CONFIG_TAS58XX_FORCE_PBTL
-static volatile audio_channel_mode_t channel_mode = AUDIO_CHANNEL_MONO;
-#else
 static volatile audio_channel_mode_t channel_mode = AUDIO_CHANNEL_STEREO;
-#endif
 
 /* Live output cursor.  output_submitted_frames advances after a successful
  * i2s_channel_write(); output_sent_frames is advanced by the TX DMA
@@ -168,29 +131,6 @@ static uint32_t output_queued_frames(void) {
   return queued > ring ? (uint32_t)ring : (uint32_t)queued;
 }
 
-/* A bi-amp hybrid flow drives one output per crossover way, so there is no
- * left and right to pick from downstream — the DSP's input mixer makes the
- * selection instead, and the software downmix has to stand aside. */
-bool audio_output_channel_mode_in_dsp(void) {
-#ifdef CONFIG_DAC_TAS57XX
-  return dac_tas57xx_has_input_mix();
-#else
-  return false;
-#endif
-}
-
-static void push_channel_mode_to_dsp(audio_channel_mode_t mode) {
-#ifdef CONFIG_DAC_TAS57XX
-  dac_tas57xx_set_input_source(mode == AUDIO_CHANNEL_LEFT ? TAS57XX_INPUT_LEFT
-                               : mode == AUDIO_CHANNEL_RIGHT
-                                   ? TAS57XX_INPUT_RIGHT
-                                   : TAS57XX_INPUT_MIX);
-#else
-  (void)mode;
-#endif
-}
-
-#ifndef CONFIG_DAC_CONTROLS_VOLUME
 // Ramp toward the target gain instead of applying volume changes
 // instantly.  An abrupt gain step mid-waveform is a discontinuity scaled
 // by the signal's current amplitude — the classic volume "zipper" click,
@@ -218,30 +158,15 @@ static inline int32_t volume_step(int32_t target) {
   }
   return volume_cur_q15;
 }
-#else
-// The DAC does the volume.
-static inline int32_t volume_step(int32_t target) {
-  (void)target;
-  return 32768;
-}
-#endif
 
-#ifndef CONFIG_I2S_32BIT_OUTPUT
 static void apply_volume(int16_t *buf, size_t frames, int32_t target) {
-#ifndef CONFIG_DAC_CONTROLS_VOLUME
   for (size_t i = 0; i < frames * 2; i += 2) {
     const int32_t gain = volume_step(target);
     buf[i] = (int16_t)(((int32_t)buf[i] * gain) >> 15);
     buf[i + 1] = (int16_t)(((int32_t)buf[i + 1] * gain) >> 15);
   }
-#else
-  (void)buf;
-  (void)frames;
-  (void)target;
-#endif
 }
 
-#ifdef CONFIG_AUDIO_EQ
 static inline int16_t to_pcm16(float v) {
   if (v >= 32767.0f) {
     return 32767;
@@ -265,45 +190,6 @@ static void eq_volume_to_pcm16(const float *eq, size_t frames, int32_t target,
     pcm[i + 1] = to_pcm16(eq[i + 1] * gain);
   }
 }
-#endif
-#else
-// A 16-bit sample times a Q15 volume is a 31-bit product, which a 32-bit
-// word holds exactly: without the EQ, the volume costs no precision at all.
-static void volume_to_words(const int16_t *pcm, size_t frames, int32_t target,
-                            int32_t *words) {
-  for (size_t i = 0; i < frames * 2; i += 2) {
-    const int32_t gain = volume_step(target);
-    words[i] = (int32_t)pcm[i] * gain * 2;
-    words[i + 1] = (int32_t)pcm[i + 1] * gain * 2;
-  }
-}
-
-#ifdef CONFIG_AUDIO_EQ
-// Truncating is an error of 2^-31 of full scale, far below what a float
-// resolves, so only the range needs care.
-static inline int32_t to_word(float v) {
-  if (v >= 2147483648.0f) {
-    return INT32_MAX;
-  }
-  if (v <= -2147483648.0f) {
-    return INT32_MIN;
-  }
-  return (int32_t)v;
-}
-
-// The EQ's output may run past full scale. It meets the volume first, so it
-// clips only where the volume leaves it past full scale.
-static void eq_volume_to_words(const float *eq, size_t frames, int32_t target,
-                               int32_t *words) {
-  for (size_t i = 0; i < frames * 2; i += 2) {
-    // int16 scale to a 32-bit word is x65536, and Q15 is /32768.
-    const float gain = (float)volume_step(target) * 2.0f;
-    words[i] = to_word(eq[i] * gain);
-    words[i + 1] = to_word(eq[i + 1] * gain);
-  }
-}
-#endif
-#endif
 
 // Where process_pcm() leaves its output. 32-bit words need a buffer of their
 // own, and the EQ one to hand its unrounded output over in, at either word
@@ -316,23 +202,12 @@ typedef struct {
 static bool out_bufs_alloc(out_bufs_t *bufs, size_t frames) {
   bufs->words = NULL;
   bufs->eq = NULL;
-#ifdef CONFIG_I2S_32BIT_OUTPUT
-  bufs->words = malloc(frames * 2 * sizeof(int32_t));
-  if (bufs->words == NULL) {
-    return false;
-  }
-#endif
-#ifdef CONFIG_AUDIO_EQ
   bufs->eq = malloc(frames * 2 * sizeof(float));
   if (bufs->eq == NULL) {
     free(bufs->words);
     bufs->words = NULL;
     return false;
   }
-#endif
-#if !defined(CONFIG_I2S_32BIT_OUTPUT) && !defined(CONFIG_AUDIO_EQ)
-  (void)frames;
-#endif
   return true;
 }
 
@@ -348,9 +223,6 @@ static void out_bufs_free(out_bufs_t *bufs) {
 // track is heard from both speakers; MONO plays the (L+R)/2 downmix on both
 // outputs; STEREO leaves the buffer untouched.
 static void apply_channel_mode(int16_t *buf, size_t frames) {
-  if (audio_output_channel_mode_in_dsp()) {
-    return;
-  }
   audio_channel_mode_t mode = channel_mode;
   if (mode == AUDIO_CHANNEL_STEREO) {
     return;
@@ -371,13 +243,10 @@ static void apply_channel_mode(int16_t *buf, size_t frames) {
   }
 }
 
-static bool delay_layout_ok(bool now);
-
 // The delay runs on the words as they leave, so it holds one output back
 // whatever made them: routing, EQ and volume have all been applied.
 static const void *delayed(void *words, size_t frames) {
-  audio_delay_process((audio_delay_word_t *)words, frames,
-                      delay_layout_ok(true));
+  audio_delay_process((audio_delay_word_t *)words, frames, true);
   return words;
 }
 
@@ -388,36 +257,12 @@ static const void *delayed(void *words, size_t frames) {
 static const void *process_pcm(int16_t *buf, size_t frames, int32_t volume_q15,
                                const out_bufs_t *bufs) {
   apply_channel_mode(buf, frames);
-#ifdef CONFIG_I2S_32BIT_OUTPUT
-#ifdef CONFIG_AUDIO_EQ
-  if (audio_eq_process_float(buf, bufs->eq, frames)) {
-    eq_volume_to_words(bufs->eq, frames, volume_q15, bufs->words);
-    return delayed(bufs->words, frames);
-  }
-#endif
-  volume_to_words(buf, frames, volume_q15, bufs->words);
-  return delayed(bufs->words, frames);
-#else
-#ifdef CONFIG_AUDIO_EQ
   if (audio_eq_process_float(buf, bufs->eq, frames)) {
     eq_volume_to_pcm16(bufs->eq, frames, volume_q15, buf);
     return delayed(buf, frames);
   }
-#else
-  (void)bufs;
-#endif
   apply_volume(buf, frames, volume_q15);
   return delayed(buf, frames);
-#endif
-}
-
-// The VU meter reads the words as they leave, so it follows the volume.
-static void feed_led(const void *words, size_t frames) {
-#ifdef CONFIG_I2S_32BIT_OUTPUT
-  led_audio_feed_q31(words, frames);
-#else
-  led_audio_feed(words, frames);
-#endif
 }
 
 static void playback_task(void *arg) {
@@ -455,9 +300,9 @@ static void playback_task(void *arg) {
       audio_delay_reset();
       // The DMA ring is left running.  Stopping the channel to discard its
       // few milliseconds also stops the bit clock, and an amplifier that
-      // mutes on a clock loss (the MAX98357A) pops when it comes back, once
-      // per flush: a seek flushes twice within 50 ms, which crackles.  The
-      // ring holds silence by now anyway, since the render went quiet at the
+      // mutes on a clock loss pops when it comes back, once per flush: a
+      // seek flushes twice within 50 ms, which crackles.  The ring holds
+      // silence by now anyway, since the render went quiet at the
       // pause, and the cursor counters stay continuous, which is what the
       // depth model expects.
     }
@@ -472,7 +317,6 @@ static void playback_task(void *arg) {
       }
       const void *words = process_pcm(
           play_buf, play_samples, playback_control_output_volume_q15(), &out);
-      feed_led(words, play_samples);
       if (i2s_channel_write(tx_handle, words, play_samples * OUT_FRAME_BYTES,
                             &written, portMAX_DELAY) == ESP_OK) {
         __atomic_add_fetch(&output_submitted_frames,
@@ -484,13 +328,12 @@ static void playback_task(void *arg) {
       // Receiver underflow — output a frame of silence.  Block on the DMA
       // write (portMAX_DELAY) so the write itself paces the loop, instead of a
       // short timeout plus vTaskDelay(1) which produced jittery silence.
-      // Through the same processing, like the USB and Bluetooth underruns, so
+      // Through the same processing, like the Bluetooth underruns, so
       // EQ tails and volume ramps carry on rather than freeze until the next
       // audio arrives.
       memset(pcm, 0, (size_t)FRAME_SAMPLES * 2 * sizeof(int16_t));
       const void *words = process_pcm(
           pcm, FRAME_SAMPLES, playback_control_output_volume_q15(), &out);
-      feed_led(words, FRAME_SAMPLES);
       if (i2s_channel_write(tx_handle, words,
                             (size_t)FRAME_SAMPLES * OUT_FRAME_BYTES, &written,
                             portMAX_DELAY) == ESP_OK) {
@@ -515,15 +358,6 @@ esp_err_t audio_output_init(void) {
     channel_mode = (audio_channel_mode_t)saved_mode;
     ESP_LOGI(TAG, "Loaded channel mode: %d", saved_mode);
   }
-
-  if (channel_mode != AUDIO_CHANNEL_STEREO &&
-      audio_output_channel_mode_locked()) {
-    ESP_LOGI(TAG, "Dual DAC output: ignoring saved channel mode");
-    // Not persisted: the preference is only meaningless while two amps are
-    // fitted, so keep it for if the board is ever reconfigured.
-    channel_mode = AUDIO_CHANNEL_STEREO;
-  }
-  push_channel_mode_to_dsp(channel_mode);
 
   i2s_chan_config_t chan_cfg =
       I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
@@ -552,16 +386,6 @@ esp_err_t audio_output_init(void) {
               .din = I2S_GPIO_UNUSED,
           },
   };
-#ifdef I2S_GND_PIN
-  gpio_reset_pin(I2S_GND_PIN);
-  gpio_set_direction(I2S_GND_PIN, GPIO_MODE_OUTPUT);
-  gpio_set_level(I2S_GND_PIN, 0);
-#endif
-#ifdef I2S_VCC_PIN
-  gpio_reset_pin(I2S_VCC_PIN);
-  gpio_set_direction(I2S_VCC_PIN, GPIO_MODE_OUTPUT);
-  gpio_set_level(I2S_VCC_PIN, 1);
-#endif
 
   ESP_RETURN_ON_ERROR(i2s_channel_init_std_mode(tx_handle, &std_cfg), TAG,
                       "std mode init failed");
@@ -587,11 +411,6 @@ esp_err_t audio_output_init(void) {
            (unsigned int)OUTPUT_RATE, (unsigned int)(OUT_WORD_SIZE * 8),
            I2S_DMA_DESC_NUM, I2S_DMA_FRAME_NUM);
 
-  // MCLK/BCLK/LRCK are now running. Some codecs need this edge to finish their
-  // clock setup; amplifiers that manage power from board RTSP events can ignore
-  // the hook.
-  dac_on_i2s_started(OUTPUT_RATE);
-
   audio_resample_init(44100, OUTPUT_RATE, 2);
 
   audio_delay_set_rate(s_output_rate);
@@ -603,13 +422,6 @@ esp_err_t audio_output_init(void) {
     ESP_LOGI(TAG, "Loaded output delays: %u / %u us", (unsigned)delay_us[0],
              (unsigned)delay_us[1]);
   }
-#ifdef CONFIG_SOFTWARE_EQ_AB
-  /* A delay makes the software side take a summed routing over, and the
-   * routing was decided at the amplifier's init, before the delays were
-   * known. Otherwise it waits for a rate or chain change, which a stream at
-   * the idle rate never makes, and the delay stays refused. */
-  eq_ab_refresh_routing();
-#endif
 
   return ESP_OK;
 }
@@ -644,11 +456,9 @@ void audio_output_stop(void) {
   } else {
     ESP_LOGI(TAG, "Playback task stopped");
   }
-#ifdef CONFIG_AUDIO_EQ
   // The task stops mid-stream, so whatever writes next must not play the
   // tails it left in the filters.
   audio_eq_reset();
-#endif
   audio_delay_reset();
 }
 
@@ -658,7 +468,7 @@ esp_err_t audio_output_write(const void *data, size_t bytes, TickType_t wait) {
 }
 
 #define PCM_FRAME_BYTES (2 * sizeof(int16_t))
-// The USB and Bluetooth sinks hand over at most 512 bytes at a time, so this
+// The Bluetooth sink hands over at most 512 bytes at a time, so this
 // takes a whole item plus a carried partial frame in two passes at most.
 #define PCM_STAGE_FRAMES 128
 
@@ -705,7 +515,6 @@ esp_err_t audio_output_write_pcm(const void *data, size_t bytes,
     }
 
     const void *words = process_pcm(stage, frames, volume_q15, &out);
-    feed_led(words, frames);
     size_t written = 0;
     err = i2s_channel_write(tx_handle, words, frames * OUT_FRAME_BYTES,
                             &written, wait);
@@ -721,24 +530,18 @@ void audio_output_set_sample_rate(uint32_t rate) {
   // (AirPlay playback task must be stopped, BT calls this before
   // the I2S writer task starts consuming data)
   ESP_LOGI(TAG, "Setting sample rate to %" PRIu32 " Hz", rate);
-  // An amplifier that loses its clocks while playing pops, so it is quieted
-  // first; dac_on_i2s_started() below brings it back.
-  dac_on_i2s_stopping();
   i2s_channel_disable(tx_handle);
   i2s_std_clk_config_t clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(rate);
   i2s_channel_reconfig_std_clock(tx_handle, &clk_cfg);
   s_output_rate = rate;
-#ifdef CONFIG_AUDIO_EQ
   // Corners are relative to the clock, so follow it. The stream breaks here
   // anyway, and this is where Bluetooth hands the output back without having
   // rung its tails out, so start the filters from rest.
   audio_eq_set_rate(rate);
   audio_eq_reset();
-#endif
   audio_delay_set_rate(rate);
   output_cursor_reset();
   i2s_channel_enable(tx_handle);
-  dac_on_i2s_started(rate);
 }
 
 void audio_output_flush(void) {
@@ -821,26 +624,7 @@ uint32_t audio_output_get_underruns(void) {
   return __atomic_load_n(&output_underruns, __ATOMIC_RELAXED);
 }
 
-/* With two amplifiers the DAC configuration already fixes the routing, so a
- * channel selection on top of that would only mute a speaker. */
-bool audio_output_channel_mode_locked(void) {
-#ifdef CONFIG_DAC_TAS58XX
-  if (dac_tas58xx_get_device_count() > 1) {
-    return true;
-  }
-#endif
-#ifdef CONFIG_DAC_TAS57XX
-  if (dac_tas57xx_get_device_count() > 1) {
-    return true;
-  }
-#endif
-  return false;
-}
-
 audio_channel_mode_t audio_output_cycle_channel_mode(void) {
-  if (audio_output_channel_mode_locked()) {
-    return channel_mode;
-  }
   audio_channel_mode_t next;
   switch (channel_mode) {
   case AUDIO_CHANNEL_STEREO:
@@ -861,15 +645,11 @@ audio_channel_mode_t audio_output_cycle_channel_mode(void) {
 }
 
 void audio_output_set_channel_mode(audio_channel_mode_t mode) {
-  if (audio_output_channel_mode_locked()) {
-    return;
-  }
   if (mode > AUDIO_CHANNEL_MONO) {
     mode = AUDIO_CHANNEL_STEREO;
   }
   channel_mode = mode;
   settings_set_channel_mode((uint8_t)mode);
-  push_channel_mode_to_dsp(mode);
   ESP_LOGI(TAG, "Channel mode: %s",
            mode == AUDIO_CHANNEL_LEFT    ? "LEFT only"
            : mode == AUDIO_CHANNEL_RIGHT ? "RIGHT only"
@@ -885,39 +665,6 @@ _Static_assert(AUDIO_DELAY_CHANNELS == SETTINGS_DELAY_OUTPUTS,
                "one saved delay per output");
 _Static_assert(AUDIO_DELAY_MAX_US <= UINT16_MAX, "delays are saved as u16");
 
-/* Whether a delay on an I2S slot reaches that output alone. @p now: as the
- * routing is at this moment, or as it would be once a delay is set (which on a
- * TAS58xx makes the software side take a summed routing over). */
-static bool delay_layout_ok(bool now) {
-  if (audio_output_channel_mode_in_dsp()) {
-    return false;
-  }
-#ifdef CONFIG_DAC_TAS58XX
-  /* Bridged, or a second amplifier on the same slots: one slot feeds more
-   * than one output. */
-  if (dac_tas58xx_get_device_count() != 1 || dac_tas58xx_is_pbtl(0)) {
-    return false;
-  }
-  /* The chip routes ahead of its EQ, so a summed routing would spread the
-   * delayed slot over both outputs, unless the software side routes. */
-  if (dac_tas58xx_get_mix(0) != TAS58XX_MIX_STEREO) {
-#ifdef CONFIG_SOFTWARE_EQ_AB
-    return now ? dac_tas58xx_get_soft_routing(0)
-               : dac_tas58xx_can_soft_route(0);
-#else
-    (void)now;
-    return false;
-#endif
-  }
-#endif
-  (void)now;
-  return true;
-}
-
-bool audio_output_delay_supported(void) {
-  return delay_layout_ok(false);
-}
-
 uint32_t audio_output_get_delay_us(int ch) {
   return audio_delay_get_us(ch);
 }
@@ -927,10 +674,6 @@ esp_err_t audio_output_set_delay_us(int ch, uint32_t us) {
     return ESP_ERR_INVALID_ARG;
   }
   audio_delay_set_us(ch, us);
-#ifdef CONFIG_SOFTWARE_EQ_AB
-  /* With a delay set the software side has to do the routing. */
-  eq_ab_refresh_routing();
-#endif
   uint16_t saved[AUDIO_DELAY_CHANNELS];
   for (int c = 0; c < AUDIO_DELAY_CHANNELS; c++) {
     saved[c] = (uint16_t)audio_delay_get_us(c);

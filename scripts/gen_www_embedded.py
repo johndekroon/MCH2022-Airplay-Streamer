@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
 """Build the web UI pages into a C source file.
 
-For boards without a SPIFFS "storage" partition (CONFIG_WEB_UI_EMBEDDED, the
-flow3r badge): every page, stylesheet and script in data/www/ is gzipped the
-way scripts/gen_spiffs_image.py stages it and emitted as a byte array, with
-www_embedded_find() mapping the SPIFFS path the web server asks for
-(/spiffs/www/<name>) to it. serve_spiffs_file() falls back to these when the
-file is not on a filesystem.
+The badge has no filesystem of its own for the web UI: every page,
+stylesheet and script in data/www/ is gzipped and emitted as a byte array,
+with www_embedded_find() mapping the file name the web server asks for
+(e.g. "index.html") to it.
 """
 
 import argparse
@@ -51,20 +49,20 @@ def main():
         lines.append("};")
         lines.append("")
     lines.append("static const struct {")
-    lines.append("  const char *path;")
+    lines.append("  const char *name;")
     lines.append("  const uint8_t *data;")
     lines.append("  size_t len;")
     lines.append("} s_files[] = {")
     for name, data in entries:
         lines.append(
-            f"    {{\"/spiffs/www/{name}\", {symbol(name)}, {len(data)}}},")
+            f"    {{\"{name}\", {symbol(name)}, {len(data)}}},")
     lines.append("};")
     lines.append("")
-    lines.append("bool www_embedded_find(const char *path, "
+    lines.append("bool www_embedded_find(const char *name, "
                  "const uint8_t **data, size_t *len) {")
     lines.append("  for (size_t i = 0; i < sizeof(s_files) / "
                  "sizeof(s_files[0]); i++) {")
-    lines.append("    if (strcmp(s_files[i].path, path) == 0) {")
+    lines.append("    if (strcmp(s_files[i].name, name) == 0) {")
     lines.append("      *data = s_files[i].data;")
     lines.append("      *len = s_files[i].len;")
     lines.append("      return true;")

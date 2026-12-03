@@ -1,14 +1,14 @@
-# Default values
+# Defaults shared by every badge build. Layered with sdkconfig.defaults.bt
+# (the app), sdkconfig.defaults.mch2022 and sdkconfig.defaults.emu (the
+# emulator); see platformio.ini.
 
 # PSRAM support
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM=y
-# Internal RAM, not PSRAM, is what runs out: with a display, Ethernet,
-# Wi-Fi, AirPlay and USB audio all resident, the TinyUSB task could not be
-# created. Let .bss go to PSRAM. That moves the static state of the Wi-Fi,
-# lwIP and Bluetooth libraries, and LVGL's pool
-# (components/display/lvgl_mem.lf), out of internal RAM.
+# Internal RAM, not PSRAM, is what runs out. Let .bss go to PSRAM: that moves
+# the static state of the Wi-Fi, lwIP and Bluetooth libraries out of internal
+# RAM.
 CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 
 # FLASH mode
@@ -60,8 +60,8 @@ CONFIG_LWIP_UDP_RECVMBOX_SIZE=64
 # audio a phone sends after a seek trickled in behind the clock and the start
 # had to skip.  The mailbox gates the window just as hard (ESP-IDF recommends
 # TCP_WND / MSS + 2).  The buffered reader keeps the socket drained into a
-# PSRAM queue, so unread segments do not pin Wi-Fi RX buffers.  The BT and S2
-# layers set their own, tighter values.
+# PSRAM queue, so unread segments do not pin Wi-Fi RX buffers.  The BT layer
+# sets its own, tighter values.
 CONFIG_LWIP_TCP_WND_DEFAULT=32768
 CONFIG_LWIP_TCP_RECVMBOX_SIZE=32
 
@@ -71,8 +71,10 @@ CONFIG_LOG_DEFAULT_LEVEL=3
 CONFIG_LOG_COLORS=y
 
 # Partition table
+# The launcher's table is what is on the badge; this one only tells the build
+# how much room the app has. See the file for why it is never flashed.
 CONFIG_PARTITION_TABLE_CUSTOM=y
-CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="components/boards/partitions.csv"
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="components/boards/partitions-mch2022.csv"
 
 # Compiler optimization
 CONFIG_COMPILER_OPTIMIZATION_PERF=y

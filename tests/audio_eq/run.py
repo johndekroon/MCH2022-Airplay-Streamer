@@ -16,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 
 # Only ESP-IDF/platform dependencies are replaced. The EQ and the filter
-# designer it shares with the TAS58xx driver are compiled from the repo.
+# designer (components/biquad) are compiled from the repo.
 SHIMS = (
     "esp_err.h", "esp_heap_caps.h", "esp_log.h", "sdkconfig.h",
     "settings.h", "freertos/FreeRTOS.h", "freertos/semphr.h",
@@ -33,14 +33,13 @@ with tempfile.TemporaryDirectory(prefix="audio-eq-tests-") as temporary:
         "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-g", "-O1",
         "-fsanitize=address,undefined", "-fno-omit-frame-pointer",
         "-I", str(build), "-I", str(HERE),
-        "-I", str(ROOT / "components/dac_tas58xx"),
+        "-I", str(ROOT / "components/biquad"),
         "-I", str(ROOT / "main/audio"),
         str(HERE / "test.c"),
         str(ROOT / "main/audio/audio_eq.c"),
-        str(ROOT / "components/dac_tas58xx/tas58xx_biquad.c"),
+        str(ROOT / "components/biquad/biquad.c"),
         "-lm", "-o", str(build / "test"),
     ]
     print("Software EQ host tests", flush=True)
     subprocess.run(command, check=True)
     subprocess.run([str(build / "test")], check=True)
-    subprocess.run([str(build / "test"), "blank"], check=True)

@@ -130,6 +130,7 @@ void mch2022_exit_to_launcher(void) {
   ESP_LOGI(TAG, "Back to the launcher");
   // The launcher's bootloader boots the AppFS app named in STORE0; zero
   // means the launcher itself.
+  // NOLINTNEXTLINE(clang-analyzer-core.FixedAddressDereference): a register
   REG_WRITE(RTC_CNTL_STORE0_REG, 0);
   esp_restart();
 }
@@ -419,7 +420,6 @@ bool board_battery_read(int *percent, bool *charging) {
 // Settings from the launcher
 // ============================================================================
 
-#ifdef CONFIG_MCH2022_IMPORT_WIFI
 // The launcher keeps its network in NVS namespace "system": wifi.ssid,
 // wifi.password, and wifi.username for WPA2-Enterprise, which this firmware
 // cannot join.
@@ -466,7 +466,6 @@ static void import_launcher_wifi(void) {
     ESP_LOGI(TAG, "Using the launcher's network \"%s\"", ssid);
   }
 }
-#endif
 
 // ============================================================================
 // Board API
@@ -490,9 +489,7 @@ esp_err_t iot_board_init(void) {
     return ESP_OK;
   }
 
-#ifdef CONFIG_MCH2022_IMPORT_WIFI
   import_launcher_wifi();
-#endif
 
   // The panel belongs to the ESP32, not the FPGA's parallel bus, and the
   // FPGA stays deselected on the SPI bus the panel shares with it.
@@ -506,11 +503,6 @@ esp_err_t iot_board_init(void) {
     ESP_LOGE(TAG, "RP2040 not reachable (%s): no buttons or battery",
              esp_err_to_name(err));
   } else {
-#ifndef CONFIG_DISPLAY_ENABLED
-    // Keep the launcher's last screen lit; with a display, it lights the
-    // backlight once its first frame is up.
-    (void)rp2040_write(RP2040_REG_LCD_BACKLIGHT, 255);
-#endif
     err = start_input();
     if (err != ESP_OK) {
       ESP_LOGE(TAG, "Button input not started: %s", esp_err_to_name(err));

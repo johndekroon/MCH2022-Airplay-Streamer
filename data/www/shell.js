@@ -154,7 +154,7 @@ function info(){
 /* ---- frame ----
    Tabs across the top: the device's name, a tab per page, and Logs. */
 var path=location.pathname.replace(/\/+$/,'')||'/';
-var here={'/config':'/','/speedtest':'/network','/hf':'/bq'}[path]||path;
+var here={'/config':'/','/speedtest':'/network'}[path]||path;
 
 var nav=el('nav','sh-nav');
 var dev=el('div','sh-dev');
@@ -167,7 +167,7 @@ var links={};
 .forEach(function(p){
   var a=el('a',p[0]===here?'on':null,p[1]);
   a.href=p[0];
-  // Only boards with an equaliser show it; that is known once info arrives.
+  // Shown once info confirms the equaliser.
   if(p[0]==='/bq'&&here!=='/bq')a.hidden=true;
   links[p[0]]=a;
   nav.appendChild(a);
@@ -207,10 +207,7 @@ body.appendChild(strip);
 body.appendChild(banner);
 
 info().then(function(i){
-  if(i.eq_supported||i.sub_supported){links['/bq'].hidden=false;}
-  else if(i.hf1_supported||i.hf3_supported){
-    links['/bq'].href='/hf';links['/bq'].hidden=false;
-  }
+  if(i.eq_supported){links['/bq'].hidden=false;}
   if(i.firmware_version)devSub.textContent=i.firmware_version;
 }).catch(function(){});
 
@@ -246,7 +243,7 @@ function bindVolume(range,label){
 bindVolume(volRange,volVal);
 
 /* ---- status ---- */
-var SOURCES={airplay:'AirPlay',bluetooth:'Bluetooth',usb:'USB',sendspin:'Sendspin'};
+var SOURCES={airplay:'AirPlay',bluetooth:'Bluetooth',sendspin:'Sendspin'};
 var listeners=[];
 var last=null;
 var legacy=false;

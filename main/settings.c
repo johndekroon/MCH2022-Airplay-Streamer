@@ -3,7 +3,6 @@
 
 #include "settings.h"
 
-#include "dac.h"
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "nvs.h"
@@ -18,27 +17,15 @@ static const char *TAG = "settings";
 #ifdef CONFIG_BT_A2DP_ENABLE
 #define NVS_KEY_BT_VOLUME "bt_vol"
 #endif
-#define NVS_KEY_WIFI_SSID      "wifi_ssid"
-#define NVS_KEY_WIFI_PASSWORD  "wifi_pass"
-#define NVS_KEY_DEVICE_NAME    "device_name"
-#define NVS_KEY_LED_BRIGHTNESS "led_bright"
-#define NVS_KEY_CHANNEL_MODE   "chan_mode"
-#define NVS_KEY_SUB_OFFSET     "sub_off"
-#define NVS_KEY_AMP_GAIN       "amp_gain"
-#define NVS_KEY_AMP_MUTE       "amp_mute"
-#define NVS_KEY_AMP_MIX        "amp_mix"
-#define NVS_KEY_OUT_DELAY      "out_delay"
-#define NVS_KEY_FIRST_PBTL     "amp1_pbtl"
-#define NVS_KEY_SECOND_PBTL    "amp2_pbtl"
-#define NVS_KEY_USB_PD_VOLTS   "pd_volts"
-#define NVS_KEY_FULL_VOLUME    "full_vol"
-#define NVS_KEY_ANALOG_GAIN    "analog_gain"
-#define NVS_KEY_USB_PD_AUTO    "pd_auto"
-#define NVS_KEY_ANALOG_AUTO    "again_auto"
-#define NVS_KEY_SOFTWARE_EQ_AB "sw_eq_ab"
-#define NVS_KEY_AIRPLAY_V1     "ap_v1"
-#define NVS_KEY_CH_TRIM        "ch_trim"
-#define NVS_KEY_SENDSPIN       "ss_en"
+#define NVS_KEY_WIFI_SSID     "wifi_ssid"
+#define NVS_KEY_WIFI_PASSWORD "wifi_pass"
+#define NVS_KEY_DEVICE_NAME   "device_name"
+#define NVS_KEY_CHANNEL_MODE  "chan_mode"
+#define NVS_KEY_AMP_GAIN      "amp_gain"
+#define NVS_KEY_AMP_MUTE      "amp_mute"
+#define NVS_KEY_OUT_DELAY     "out_delay"
+#define NVS_KEY_AIRPLAY_V1    "ap_v1"
+#define NVS_KEY_SENDSPIN      "ss_en"
 
 #define MAX_WIFI_SSID_LEN     32
 #define MAX_WIFI_PASSWORD_LEN 64
@@ -122,8 +109,6 @@ esp_err_t settings_set_volume(float volume_db) {
   if (g_volume_loaded && volume_db == g_volume_db) {
     return ESP_OK;
   }
-
-  dac_set_volume(volume_db);
 
   g_volume_db = volume_db;
   g_volume_loaded = true;
@@ -389,48 +374,6 @@ void settings_device_name_to_hostname(const char *name, char *out,
 }
 
 /* ================================================================== */
-/*  LED Brightness                                                     */
-/* ================================================================== */
-
-esp_err_t settings_get_led_brightness(uint8_t *brightness) {
-  if (!brightness) {
-    return ESP_ERR_INVALID_ARG;
-  }
-
-  nvs_handle_t nvs;
-  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs);
-  if (err != ESP_OK) {
-    return ESP_ERR_NOT_FOUND;
-  }
-
-  err = nvs_get_u8(nvs, NVS_KEY_LED_BRIGHTNESS, brightness);
-  nvs_close(nvs);
-  return err;
-}
-
-esp_err_t settings_set_led_brightness(uint8_t brightness) {
-  nvs_handle_t nvs;
-  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "Failed to open NVS: %s", esp_err_to_name(err));
-    return err;
-  }
-
-  err = nvs_set_u8(nvs, NVS_KEY_LED_BRIGHTNESS, brightness);
-  if (err == ESP_OK) {
-    err = nvs_commit(nvs);
-  }
-  nvs_close(nvs);
-
-  if (err == ESP_OK) {
-    ESP_LOGI(TAG, "Saved LED brightness: %d", brightness);
-  } else {
-    ESP_LOGE(TAG, "Failed to save LED brightness: %s", esp_err_to_name(err));
-  }
-  return err;
-}
-
-/* ================================================================== */
 /*  Output channel mode                                                */
 /* ================================================================== */
 
@@ -468,52 +411,6 @@ esp_err_t settings_set_channel_mode(uint8_t mode) {
     ESP_LOGI(TAG, "Saved channel mode: %d", mode);
   } else {
     ESP_LOGE(TAG, "Failed to save channel mode: %s", esp_err_to_name(err));
-  }
-  return err;
-}
-
-/* ================================================================== */
-/*  Sub level offset                                                   */
-/* ================================================================== */
-
-esp_err_t settings_get_sub_offset(float *offset_db) {
-  if (!offset_db) {
-    return ESP_ERR_INVALID_ARG;
-  }
-
-  nvs_handle_t nvs;
-  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs);
-  if (err != ESP_OK) {
-    return ESP_ERR_NOT_FOUND;
-  }
-
-  int32_t fixed;
-  err = nvs_get_i32(nvs, NVS_KEY_SUB_OFFSET, &fixed);
-  nvs_close(nvs);
-  if (err == ESP_OK) {
-    *offset_db = (float)fixed / 100.0f;
-  }
-  return err;
-}
-
-esp_err_t settings_set_sub_offset(float offset_db) {
-  nvs_handle_t nvs;
-  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "Failed to open NVS: %s", esp_err_to_name(err));
-    return err;
-  }
-
-  err = nvs_set_i32(nvs, NVS_KEY_SUB_OFFSET, (int32_t)(offset_db * 100.0f));
-  if (err == ESP_OK) {
-    err = nvs_commit(nvs);
-  }
-  nvs_close(nvs);
-
-  if (err == ESP_OK) {
-    ESP_LOGI(TAG, "Saved sub offset: %.1f dB", offset_db);
-  } else {
-    ESP_LOGE(TAG, "Failed to save sub offset: %s", esp_err_to_name(err));
   }
   return err;
 }
@@ -570,54 +467,6 @@ esp_err_t settings_set_amp_gain(const float gain_db[SETTINGS_AMP_OUTPUTS]) {
   return err;
 }
 
-esp_err_t settings_get_channel_trim(float trim_db[SETTINGS_CHANNELS]) {
-  if (!trim_db) {
-    return ESP_ERR_INVALID_ARG;
-  }
-
-  nvs_handle_t nvs;
-  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs);
-  if (err != ESP_OK) {
-    return ESP_ERR_NOT_FOUND;
-  }
-
-  size_t len = sizeof(float) * SETTINGS_CHANNELS;
-  err = nvs_get_blob(nvs, NVS_KEY_CH_TRIM, trim_db, &len);
-  nvs_close(nvs);
-  if (err == ESP_OK && len != sizeof(float) * SETTINGS_CHANNELS) {
-    return ESP_ERR_INVALID_SIZE;
-  }
-  return err;
-}
-
-esp_err_t settings_set_channel_trim(const float trim_db[SETTINGS_CHANNELS]) {
-  if (!trim_db) {
-    return ESP_ERR_INVALID_ARG;
-  }
-
-  nvs_handle_t nvs;
-  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "Failed to open NVS: %s", esp_err_to_name(err));
-    return err;
-  }
-
-  err = nvs_set_blob(nvs, NVS_KEY_CH_TRIM, trim_db,
-                     sizeof(float) * SETTINGS_CHANNELS);
-  if (err == ESP_OK) {
-    err = nvs_commit(nvs);
-  }
-  nvs_close(nvs);
-
-  if (err == ESP_OK) {
-    ESP_LOGI(TAG, "Saved channel trim: A %+.1f dB, B %+.1f dB", trim_db[0],
-             trim_db[1]);
-  } else {
-    ESP_LOGE(TAG, "Failed to save channel trim: %s", esp_err_to_name(err));
-  }
-  return err;
-}
-
 esp_err_t settings_get_amp_mute(uint8_t mute[SETTINGS_AMP_OUTPUTS]) {
   if (!mute) {
     return ESP_ERR_INVALID_ARG;
@@ -658,52 +507,6 @@ esp_err_t settings_set_amp_mute(const uint8_t mute[SETTINGS_AMP_OUTPUTS]) {
 
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "Failed to save amp mutes: %s", esp_err_to_name(err));
-  }
-  return err;
-}
-
-esp_err_t settings_get_amp_mix(uint8_t mix[SETTINGS_AMPS]) {
-  if (!mix) {
-    return ESP_ERR_INVALID_ARG;
-  }
-
-  nvs_handle_t nvs;
-  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs);
-  if (err != ESP_OK) {
-    return ESP_ERR_NOT_FOUND;
-  }
-
-  size_t len = SETTINGS_AMPS;
-  err = nvs_get_blob(nvs, NVS_KEY_AMP_MIX, mix, &len);
-  nvs_close(nvs);
-  if (err == ESP_OK && len != SETTINGS_AMPS) {
-    return ESP_ERR_INVALID_SIZE;
-  }
-  return err;
-}
-
-esp_err_t settings_set_amp_mix(const uint8_t mix[SETTINGS_AMPS]) {
-  if (!mix) {
-    return ESP_ERR_INVALID_ARG;
-  }
-
-  nvs_handle_t nvs;
-  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "Failed to open NVS: %s", esp_err_to_name(err));
-    return err;
-  }
-
-  err = nvs_set_blob(nvs, NVS_KEY_AMP_MIX, mix, SETTINGS_AMPS);
-  if (err == ESP_OK) {
-    err = nvs_commit(nvs);
-  }
-  nvs_close(nvs);
-
-  if (err == ESP_OK) {
-    ESP_LOGI(TAG, "Saved amp input routing: 1 %u, 2 %u", mix[0], mix[1]);
-  } else {
-    ESP_LOGE(TAG, "Failed to save amp input routing: %s", esp_err_to_name(err));
   }
   return err;
 }
@@ -750,297 +553,6 @@ settings_set_output_delay_us(const uint16_t us[SETTINGS_DELAY_OUTPUTS]) {
 
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "Failed to save output delays: %s", esp_err_to_name(err));
-  }
-  return err;
-}
-
-/* ================================================================== */
-/*  Primary amplifier wiring                                           */
-/* ================================================================== */
-
-esp_err_t settings_get_first_pbtl(bool *pbtl) {
-  if (!pbtl) {
-    return ESP_ERR_INVALID_ARG;
-  }
-
-  nvs_handle_t nvs;
-  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs);
-  if (err != ESP_OK) {
-    return ESP_ERR_NOT_FOUND;
-  }
-
-  uint8_t stored;
-  err = nvs_get_u8(nvs, NVS_KEY_FIRST_PBTL, &stored);
-  nvs_close(nvs);
-  if (err == ESP_OK) {
-    *pbtl = stored != 0;
-  }
-  return err;
-}
-
-esp_err_t settings_set_first_pbtl(bool pbtl) {
-  nvs_handle_t nvs;
-  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "Failed to open NVS: %s", esp_err_to_name(err));
-    return err;
-  }
-
-  err = nvs_set_u8(nvs, NVS_KEY_FIRST_PBTL, pbtl ? 1 : 0);
-  if (err == ESP_OK) {
-    err = nvs_commit(nvs);
-  }
-  nvs_close(nvs);
-
-  if (err == ESP_OK) {
-    ESP_LOGI(TAG, "Saved primary amplifier: %s", pbtl ? "PBTL mono" : "stereo");
-  } else {
-    ESP_LOGE(TAG, "Failed to save primary amplifier wiring: %s",
-             esp_err_to_name(err));
-  }
-  return err;
-}
-
-/* ================================================================== */
-/*  Dual DAC (second amplifier) wiring                                 */
-/* ================================================================== */
-
-esp_err_t settings_get_second_pbtl(bool *pbtl) {
-  if (!pbtl) {
-    return ESP_ERR_INVALID_ARG;
-  }
-
-  nvs_handle_t nvs;
-  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs);
-  if (err != ESP_OK) {
-    return ESP_ERR_NOT_FOUND;
-  }
-
-  uint8_t stored;
-  err = nvs_get_u8(nvs, NVS_KEY_SECOND_PBTL, &stored);
-  nvs_close(nvs);
-  if (err == ESP_OK) {
-    *pbtl = stored != 0;
-  }
-  return err;
-}
-
-esp_err_t settings_set_second_pbtl(bool pbtl) {
-  nvs_handle_t nvs;
-  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "Failed to open NVS: %s", esp_err_to_name(err));
-    return err;
-  }
-
-  err = nvs_set_u8(nvs, NVS_KEY_SECOND_PBTL, pbtl ? 1 : 0);
-  if (err == ESP_OK) {
-    err = nvs_commit(nvs);
-  }
-  nvs_close(nvs);
-
-  if (err == ESP_OK) {
-    ESP_LOGI(TAG, "Saved second amplifier: %s", pbtl ? "PBTL mono" : "stereo");
-  } else {
-    ESP_LOGE(TAG, "Failed to save second amplifier wiring: %s",
-             esp_err_to_name(err));
-  }
-  return err;
-}
-
-/* Held in half-dB steps. */
-static esp_err_t get_half_db(const char *key, float *db) {
-  if (!db) {
-    return ESP_ERR_INVALID_ARG;
-  }
-
-  nvs_handle_t nvs;
-  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs);
-  if (err != ESP_OK) {
-    return ESP_ERR_NOT_FOUND;
-  }
-
-  int8_t half_db;
-  err = nvs_get_i8(nvs, key, &half_db);
-  nvs_close(nvs);
-  if (err == ESP_OK) {
-    *db = (float)half_db / 2.0f;
-  }
-  return err;
-}
-
-static esp_err_t set_half_db(const char *key, const char *what, float db) {
-  if (!(db >= -60.0f && db <= 0.0f)) {
-    return ESP_ERR_INVALID_ARG;
-  }
-
-  nvs_handle_t nvs;
-  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "Failed to open NVS: %s", esp_err_to_name(err));
-    return err;
-  }
-
-  err = nvs_set_i8(nvs, key, (int8_t)lroundf(db * 2.0f));
-  if (err == ESP_OK) {
-    err = nvs_commit(nvs);
-  }
-  nvs_close(nvs);
-
-  if (err == ESP_OK) {
-    ESP_LOGI(TAG, "Saved %s: %.1f dB", what, db);
-  } else {
-    ESP_LOGE(TAG, "Failed to save %s: %s", what, esp_err_to_name(err));
-  }
-  return err;
-}
-
-esp_err_t settings_get_full_volume_db(float *db) {
-  return get_half_db(NVS_KEY_FULL_VOLUME, db);
-}
-
-esp_err_t settings_set_full_volume_db(float db) {
-  return set_half_db(NVS_KEY_FULL_VOLUME, "digital gain", db);
-}
-
-esp_err_t settings_get_analog_gain_db(float *db) {
-  return get_half_db(NVS_KEY_ANALOG_GAIN, db);
-}
-
-esp_err_t settings_set_analog_gain_db(float db) {
-  return set_half_db(NVS_KEY_ANALOG_GAIN, "analog gain", db);
-}
-
-esp_err_t settings_get_usb_pd_volts(int *volts) {
-  if (!volts) {
-    return ESP_ERR_INVALID_ARG;
-  }
-
-  nvs_handle_t nvs;
-  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs);
-  if (err != ESP_OK) {
-    return ESP_ERR_NOT_FOUND;
-  }
-
-  uint8_t stored;
-  err = nvs_get_u8(nvs, NVS_KEY_USB_PD_VOLTS, &stored);
-  nvs_close(nvs);
-  if (err == ESP_OK) {
-    *volts = stored;
-  }
-  return err;
-}
-
-esp_err_t settings_set_usb_pd_volts(int volts) {
-  if (volts < 0 || volts > UINT8_MAX) {
-    return ESP_ERR_INVALID_ARG;
-  }
-
-  nvs_handle_t nvs;
-  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "Failed to open NVS: %s", esp_err_to_name(err));
-    return err;
-  }
-
-  err = nvs_set_u8(nvs, NVS_KEY_USB_PD_VOLTS, (uint8_t)volts);
-  if (err == ESP_OK) {
-    err = nvs_commit(nvs);
-  }
-  nvs_close(nvs);
-
-  if (err == ESP_OK) {
-    ESP_LOGI(TAG, "Saved USB-PD voltage: %d V", volts);
-  } else {
-    ESP_LOGE(TAG, "Failed to save USB-PD voltage: %s", esp_err_to_name(err));
-  }
-  return err;
-}
-
-/* Both automatic choices default to on: a board that has never been told
- * otherwise picks its own supply and gain. One that saved a value by hand
- * before the choice existed keeps it. */
-static bool get_auto(const char *key, const char *manual_key) {
-  nvs_handle_t nvs;
-  if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs) != ESP_OK) {
-    return true;
-  }
-  uint8_t stored;
-  bool on;
-  if (nvs_get_u8(nvs, key, &stored) == ESP_OK) {
-    on = stored != 0;
-  } else {
-    on = nvs_find_key(nvs, manual_key, NULL) != ESP_OK;
-  }
-  nvs_close(nvs);
-  return on;
-}
-
-static esp_err_t set_auto(const char *key, const char *what, bool on) {
-  nvs_handle_t nvs;
-  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "Failed to open NVS: %s", esp_err_to_name(err));
-    return err;
-  }
-
-  err = nvs_set_u8(nvs, key, on ? 1 : 0);
-  if (err == ESP_OK) {
-    err = nvs_commit(nvs);
-  }
-  nvs_close(nvs);
-
-  if (err == ESP_OK) {
-    ESP_LOGI(TAG, "Saved %s: %s", what, on ? "automatic" : "set by hand");
-  } else {
-    ESP_LOGE(TAG, "Failed to save %s: %s", what, esp_err_to_name(err));
-  }
-  return err;
-}
-
-bool settings_get_usb_pd_auto(void) {
-  return get_auto(NVS_KEY_USB_PD_AUTO, NVS_KEY_USB_PD_VOLTS);
-}
-
-esp_err_t settings_set_usb_pd_auto(bool on) {
-  return set_auto(NVS_KEY_USB_PD_AUTO, "USB-PD voltage", on);
-}
-
-bool settings_get_analog_auto(void) {
-  return get_auto(NVS_KEY_ANALOG_AUTO, NVS_KEY_ANALOG_GAIN);
-}
-
-esp_err_t settings_set_analog_auto(bool on) {
-  return set_auto(NVS_KEY_ANALOG_AUTO, "analog gain", on);
-}
-
-bool settings_get_software_eq_ab(void) {
-  nvs_handle_t nvs;
-  if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs) != ESP_OK) {
-    return false;
-  }
-  uint8_t stored = 0;
-  nvs_get_u8(nvs, NVS_KEY_SOFTWARE_EQ_AB, &stored);
-  nvs_close(nvs);
-  return stored != 0;
-}
-
-esp_err_t settings_set_software_eq_ab(bool on) {
-  nvs_handle_t nvs;
-  esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "Failed to open NVS: %s", esp_err_to_name(err));
-    return err;
-  }
-  err = nvs_set_u8(nvs, NVS_KEY_SOFTWARE_EQ_AB, on ? 1 : 0);
-  if (err == ESP_OK) {
-    err = nvs_commit(nvs);
-  }
-  nvs_close(nvs);
-  if (err == ESP_OK) {
-    ESP_LOGI(TAG, "Saved EQ engine: %s", on ? "ESP32" : "amplifier DSP");
-  } else {
-    ESP_LOGE(TAG, "Failed to save EQ engine: %s", esp_err_to_name(err));
   }
   return err;
 }

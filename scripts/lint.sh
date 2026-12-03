@@ -6,7 +6,7 @@
 # Xtensa/RISC-V build and checks nothing, so each config is configured (not
 # built) with ESP-IDF's clang toolchain and linted with esp-clang.
 #
-# No config builds every file; CONFIGS together cover all sources, each
+# Neither config builds every file; CONFIGS together cover all sources, each
 # linted once. Uncovered sources and parse errors fail. Findings fail unless
 # a directory's .clang-tidy says otherwise.
 
@@ -21,23 +21,9 @@ LINT_OPTIONS="CONFIG_LOG_MAXIMUM_LEVEL_VERBOSE=y"
 
 # name | target | sdkconfig defaults | extra options for the lint only
 CONFIGS=(
-  "esp32s3|esp32s3|config/sdkconfig.defaults;config/sdkconfig.defaults.esp32s3|"
-  "audio-brick-dual-uac|esp32s3|config/sdkconfig.defaults;config/sdkconfig.defaults.esparagus-audio-brick-dual-dac;config/sdkconfig.defaults.uac|"
-  "squeezeamp-bt|esp32|config/sdkconfig.defaults;config/sdkconfig.defaults.squeezeamp;config/sdkconfig.defaults.bt|"
-  "hifi-esp32-plus-bt|esp32|config/sdkconfig.defaults;config/sdkconfig.defaults.hifi-esp32-plus;config/sdkconfig.defaults.bt|"
-  # ES8388 has no board; build its driver here.
-  "waveshare-esp32s3|esp32s3|config/sdkconfig.defaults;config/sdkconfig.defaults.waveshare-esp32s3|CONFIG_DAC_ES8388=y"
-  "wrover-spdif|esp32|config/sdkconfig.defaults;config/sdkconfig.defaults.wrover;config/sdkconfig.defaults.spdif|"
-  "esp32s2-usb|esp32s2|config/sdkconfig.defaults;config/sdkconfig.defaults.esp32s2;config/sdkconfig.defaults.usb|"
-  "esp32c5|esp32c5|config/sdkconfig.defaults;config/sdkconfig.defaults.esp32c5|"
-  # clang can't target P4 rev 3+; the revision doesn't matter to linting.
-  "esp32p4|esp32p4|config/sdkconfig.defaults;config/sdkconfig.defaults.esp32p4|CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y"
-  "loud-esp32-s3|esp32s3|config/sdkconfig.defaults;config/sdkconfig.defaults.loud-esp32-s3|"
-  "hifi-esp32-s3|esp32s3|config/sdkconfig.defaults;config/sdkconfig.defaults.hifi-esp32-s3|"
-  "louder-esp32-s3-mini|esp32s3|config/sdkconfig.defaults;config/sdkconfig.defaults.louder-esp32-s3-mini|"
-  "amped-esparagus-plus-s3|esp32s3|config/sdkconfig.defaults;config/sdkconfig.defaults.amped-esparagus-plus-s3|"
-  "software-eq|esp32s3|config/sdkconfig.defaults;config/sdkconfig.defaults.esp32s3;config/sdkconfig.defaults.uac;config/sdkconfig.defaults.software-eq|"
-  "flow3r|esp32s3|config/sdkconfig.defaults;config/sdkconfig.defaults.esp32s3;config/sdkconfig.defaults.flow3r|"
+  "mch2022-bt|esp32|config/sdkconfig.defaults;config/sdkconfig.defaults.bt;config/sdkconfig.defaults.mch2022|"
+  # The emulator build is the one with Ethernet.
+  "mch2022-emu|esp32|config/sdkconfig.defaults;config/sdkconfig.defaults.mch2022;config/sdkconfig.defaults.emu|"
 )
 
 FIX=""
@@ -64,11 +50,8 @@ PATH="$(dirname "$(command -v clang-tidy)"):$PATH"
 # Each config sets its own target; an inherited one (CI exports it) clashes.
 unset IDF_TARGET
 
-# Sources, minus vendored u8g2 and liblc3.
 sources() {
-  find main components -path components/u8g2 -prune -o \
-    -path components/u8g2-hal-esp-idf -prune -o \
-    -path components/liblc3 -prune -o -name '*.c' -print | sort
+  find main components -name '*.c' -print | sort
 }
 
 if [ $# -gt 0 ]; then
@@ -80,8 +63,7 @@ fi
 
 # Report project headers too.
 root_re=$(printf '%s' "$ROOT" | sed 's/[]\.[^$*+?(){}|]/\\&/g')
-TIDY=(clang-tidy --quiet "--header-filter=^$root_re/(main|components)/"
-  "--exclude-header-filter=^$root_re/components/u8g2")
+TIDY=(clang-tidy --quiet "--header-filter=^$root_re/(main|components)/")
 [ -n "$FIX" ] && TIDY+=("$FIX")
 # --fix runs serially: fixes to shared headers would race.
 JOBS=$(getconf _NPROCESSORS_ONLN)

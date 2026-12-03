@@ -3,12 +3,10 @@
 
 #include "audio_output.h"
 #include "audio_receiver.h"
-#include "buttons.h"
 #include "spiram_task.h"
 #include "display.h"
 #include "dns_server.h"
 #include "ethernet.h"
-#include "led.h"
 #include "hap.h"
 #include "mdns_airplay.h"
 #include "nvs_flash.h"
@@ -20,39 +18,16 @@
 #include "web_server.h"
 #include "log_stream.h"
 #include "wifi.h"
-#include "spiffs_storage.h"
 
 #ifdef CONFIG_BT_A2DP_ENABLE
 #include "a2dp_sink.h"
 #include "bt_coex.h"
 #endif
 
-#ifdef CONFIG_USB_AUDIO_SINK
-#include "usb_audio_sink.h"
-#endif
-
-#ifdef CONFIG_SOFTWARE_EQ
 #include "audio_eq.h"
-#endif
-
-#ifdef CONFIG_SOFTWARE_EQ_AB
-#include "eq_ab.h"
-#endif
 
 #ifdef CONFIG_SENDSPIN_ENABLE
 #include "sendspin.h"
-#endif
-
-#ifdef CONFIG_AURACAST_SINK
-#include "auracast_sink.h"
-#endif
-
-#ifdef CONFIG_DAC_TAS57XX
-#include "dac_tas57xx.h"
-#endif
-
-#ifdef CONFIG_DAC_TAS58XX
-#include "dac_tas58xx.h"
 #endif
 
 #include "iot_board.h"
@@ -77,8 +52,8 @@ static bool s_audio_output_ready = false;
  * can ever use. */
 #define MAIN_DRAM_CAPS (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
 
-// DRAM is the binding constraint on ESP32 targets carrying WiFi and the BT
-// controller at once.  Logging it per startup stage attributes a shortage to
+// DRAM is the binding constraint with Wi-Fi and the BT controller resident
+// at once.  Logging it per startup stage attributes a shortage to
 // the subsystem that caused it instead of to whoever allocates next.
 static void log_dram(const char *stage) {
   ESP_LOGI(TAG, "DRAM after %-14s: %6lu free, %6lu largest, %6lu SPIRAM", stage,
@@ -88,8 +63,6 @@ static void log_dram(const char *stage) {
 }
 
 // audio_output_init() creates the I2S channel and must run exactly once.
-// AirPlay does it lazily, but it is not the only consumer: the USB sink
-// writes to the same channel and can start with no network at all.
 static esp_err_t ensure_audio_output(void) {
   if (s_audio_output_ready) {
     return ESP_OK;
@@ -133,7 +106,7 @@ static void start_airplay_services(void) {
   ESP_LOGI(TAG, "AirPlay ready");
   log_dram("airplay");
 }
-#if defined(CONFIG_BT_A2DP_ENABLE) || defined(CONFIG_USB_AUDIO_SINK)
+#ifdef CONFIG_BT_A2DP_ENABLE
 static void stop_airplay_services(void) {
   if (!s_airplay_started) {
     return;
@@ -197,11 +170,8 @@ static void network_monitor_task(void *pvParameters) {
       // underneath whoever is already driving it; each owner restarts the
       // services itself once it goes idle.
       bool output_owned = false;
-#ifdef CONFIG_USB_AUDIO_SINK
-      output_owned = output_owned || usb_audio_sink_is_streaming();
-#endif
 #ifdef CONFIG_BT_A2DP_ENABLE
-      output_owned = output_owned || bt_a2dp_sink_is_connected();
+      output_owned = bt_a2dp_sink_is_connected();
 #endif
       if (!output_owned) {
         start_airplay_services();
@@ -225,35 +195,6 @@ static void network_monitor_task(void *pvParameters) {
   }
 }
 
-#ifdef CONFIG_USB_AUDIO_SINK
-// The USB host and AirPlay cannot both drive I2S, so hand the output
-// over for as long as the host is streaming.  Called from the sink's
-// writer task.
-static void on_usb_audio_state_changed(bool streaming) {
-#ifdef CONFIG_SENDSPIN_ENABLE
-  sendspin_set_output_available(!streaming);
-#endif
-  if (streaming) {
-    ESP_LOGI(TAG, "USB audio streaming — disabling AirPlay");
-    stop_airplay_services();
-    playback_control_set_source(PLAYBACK_SOURCE_USB);
-  } else {
-    ESP_LOGI(TAG, "USB audio idle — re-enabling AirPlay");
-    playback_control_set_source(PLAYBACK_SOURCE_NONE);
-#ifdef CONFIG_BT_A2DP_ENABLE
-    if (bt_a2dp_sink_is_connected()) {
-      // Bluetooth owns the output while connected; leave it alone.
-      playback_control_set_source(PLAYBACK_SOURCE_BLUETOOTH);
-      return;
-    }
-#endif
-    if (ethernet_is_connected() || wifi_is_connected()) {
-      start_airplay_services();
-    }
-  }
-}
-#endif
-
 #ifdef CONFIG_SENDSPIN_ENABLE
 // Sendspin drives the same I2S channel as AirPlay through its own scheduler, so
 // ownership swaps whole rather than mixing: the two run off different clocks --
@@ -262,9 +203,6 @@ static void on_usb_audio_state_changed(bool streaming) {
 // take the speaker back; see on_airplay_audio_active().  Called from the
 // WebSocket handler when the server starts or ends a stream.
 static void on_sendspin_activity(bool active) {
-#ifdef CONFIG_AURACAST_SINK
-  auracast_sink_block(AURACAST_BLOCK_SENDSPIN, active);
-#endif
   if (active) {
     ESP_LOGI(TAG, "Sendspin stream started");
     playback_control_set_source(PLAYBACK_SOURCE_SENDSPIN);
@@ -294,11 +232,6 @@ static void on_airplay_audio_active(bool active) {
       return;
     }
 #endif
-#ifdef CONFIG_USB_AUDIO_SINK
-    if (usb_audio_sink_is_streaming()) {
-      return;
-    }
-#endif
     ESP_LOGI(TAG, "AirPlay session ended — output released to Sendspin");
     sendspin_set_output_available(true);
     return;
@@ -316,40 +249,21 @@ static void on_airplay_audio_active(bool active) {
 }
 #endif
 
-#if defined(CONFIG_SENDSPIN_ENABLE) || defined(CONFIG_AURACAST_SINK)
+#ifdef CONFIG_SENDSPIN_ENABLE
 // The receiver has one activity callback; everything that yields the output
 // to AirPlay hears it from here.
 static bool s_sendspin_running;
 
 static void on_airplay_activity(bool active) {
-#ifdef CONFIG_AURACAST_SINK
-  if (active && auracast_sink_playing()) {
-    ESP_LOGI(TAG, "AirPlay session — taking the output from Auracast");
-    // Released synchronously below, then the playback task restarts on the
-    // AirPlay receiver.
-    auracast_sink_block(AURACAST_BLOCK_AIRPLAY, true);
-    for (int i = 0; i < 50 && auracast_sink_playing(); i++) {
-      vTaskDelay(pdMS_TO_TICKS(10) ? pdMS_TO_TICKS(10) : 1);
-    }
-    audio_output_start();
-  } else {
-    auracast_sink_block(AURACAST_BLOCK_AIRPLAY, active);
-    if (active) {
-      // A broadcast that ended on its own stopped the playback task on its
-      // way out, and nothing else restarts it for AirPlay.
-      audio_output_start();
-    }
-  }
-#endif
 #ifdef CONFIG_SENDSPIN_ENABLE
   if (s_sendspin_running) {
     on_airplay_audio_active(active);
   }
 #endif
-  // A session owns the controls whatever the source was left at. A broadcast
-  // that ended while AirPlay sat idle fell back to no source, and the volume
-  // buttons then missed the session's level, which on a DAC without volume
-  // control of its own is the only one that scales the samples.
+  // A session owns the controls whatever the source was left at. A Sendspin
+  // stream that ended while AirPlay sat idle fell back to no source, and the
+  // volume buttons then missed the session's level, which is the only one
+  // that scales the samples.
   if (active && playback_control_get_source() != PLAYBACK_SOURCE_AIRPLAY) {
     playback_control_set_source(PLAYBACK_SOURCE_AIRPLAY);
   }
@@ -437,96 +351,19 @@ void app_main(void) {
 
   // Initialize NVS
   esp_err_t ret = nvs_flash_init();
-#ifndef CONFIG_APP_IN_APPFS
-  // As an AppFS app the NVS partition is the launcher's too (its Wi-Fi
-  // network, settings, factory-test state): it is never ours to erase.
-  if (ret == ESP_ERR_NVS_NO_FREE_PAGES ||
-      ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-    ESP_ERROR_CHECK(nvs_flash_erase());
-    ret = nvs_flash_init();
-  }
-#endif
   ESP_ERROR_CHECK(ret);
   ESP_ERROR_CHECK(settings_init());
-#ifdef CONFIG_DAC_TAS57XX
-  // Load persisted sub level offset (pre-init safe; applied on first volume).
-  float sub_off;
-  if (settings_get_sub_offset(&sub_off) == ESP_OK) {
-    dac_tas57xx_set_sub_offset_db(sub_off);
-  }
-  float ch_trim[SETTINGS_CHANNELS];
-  if (settings_get_channel_trim(ch_trim) == ESP_OK) {
-    for (int ch = 0; ch < SETTINGS_CHANNELS; ch++) {
-      dac_tas57xx_set_channel_trim_db(ch, ch_trim[ch]);
-    }
-  }
-#elif defined(CONFIG_DAC_TAS58XX)
-  // Digital gain, 0 dB unless set by hand.
-  float full_volume_db;
-  if (settings_get_full_volume_db(&full_volume_db) == ESP_OK) {
-    dac_tas58xx_set_full_volume_db(full_volume_db);
-  }
-  // Unless set by hand, the analog gain matches the supply, as a USB-PD
-  // trigger agrees it or as a TAS5825M measures it.
-  float analog_db;
-  if (settings_get_analog_gain_db(&analog_db) == ESP_OK) {
-    dac_tas58xx_set_analog_gain_db(analog_db);
-  }
-  dac_tas58xx_set_analog_auto(settings_get_analog_auto());
-  // Amplifier wiring must be known before the DAC is initialised.
-  bool first_pbtl;
-  if (settings_get_first_pbtl(&first_pbtl) == ESP_OK) {
-    dac_tas58xx_set_first_pbtl(first_pbtl);
-  }
-  bool second_pbtl;
-  if (settings_get_second_pbtl(&second_pbtl) == ESP_OK) {
-    dac_tas58xx_set_second_pbtl(second_pbtl);
-  }
-  // Per-output level and mute (pre-init safe; folded into the input mixer).
-  float amp_gain[SETTINGS_AMP_OUTPUTS];
-  if (settings_get_amp_gain(amp_gain) == ESP_OK) {
-    for (int i = 0; i < SETTINGS_AMP_OUTPUTS; i++) {
-      dac_tas58xx_set_gain_db(i / SETTINGS_AMP_CHANNELS,
-                              i % SETTINGS_AMP_CHANNELS, amp_gain[i]);
-    }
-  }
-  uint8_t amp_mute[SETTINGS_AMP_OUTPUTS];
-  if (settings_get_amp_mute(amp_mute) == ESP_OK) {
-    for (int i = 0; i < SETTINGS_AMP_OUTPUTS; i++) {
-      dac_tas58xx_set_ch_mute(i / SETTINGS_AMP_CHANNELS,
-                              i % SETTINGS_AMP_CHANNELS, amp_mute[i] != 0);
-    }
-  }
-  // Input routing, likewise picked up when the chips are brought up.
-  uint8_t amp_mix[SETTINGS_AMPS];
-  if (settings_get_amp_mix(amp_mix) == ESP_OK) {
-    for (int amp = 0; amp < SETTINGS_AMPS; amp++) {
-      dac_tas58xx_set_mix(amp, (tas58xx_mix_t)amp_mix[amp]);
-    }
-  }
-#endif
-  spiffs_storage_init();
-#ifdef CONFIG_SOFTWARE_EQ
   // Ahead of the web server, which serves the tuning, and of the first
   // audio, which runs through it. Without it the audio passes through flat.
   esp_err_t eq_err = audio_eq_init();
   if (eq_err != ESP_OK) {
     ESP_LOGE(TAG, "Software EQ init failed: %s", esp_err_to_name(eq_err));
   }
-#elif defined(CONFIG_SOFTWARE_EQ_AB)
-  // Flat until the /bq page switches it in.
-  esp_err_t eq_err = eq_ab_init();
-  if (eq_err != ESP_OK) {
-    ESP_LOGE(TAG, "Software EQ A/B init failed: %s", esp_err_to_name(eq_err));
-  }
-#endif
   log_stream_init();
   ESP_ERROR_CHECK(playback_control_init());
-  led_init();
-  log_dram("spiffs+log");
+  log_dram("log");
 
-  // Initialize board-specific hardware (includes I2C/SPI bus for display and
-  // DAC)
+  // The RP2040 (buttons, backlight, battery) and the LCD's SPI bus
   ESP_LOGI(TAG, "Board: %s", iot_board_get_info());
   esp_err_t err = iot_board_init();
   if (err != ESP_OK) {
@@ -535,15 +372,7 @@ void app_main(void) {
 
   // Pass the board-owned bus to the display so it reuses it rather than
   // creating a duplicate bus on the same pins.
-#if defined(CONFIG_DISPLAY_BUS_SPI)
   display_init(iot_board_get_handle(BOARD_SPI_DISP_ID));
-#else
-  display_init(iot_board_get_handle(BOARD_I2C_DISP_ID));
-#endif
-
-  // Initialize LVGL-dependent board resources (e.g., touch input) after
-  // display/LVGL port is ready.
-  iot_board_init_lvgl_resources();
   log_dram("board+display");
 
   // Try ethernet first
@@ -608,8 +437,6 @@ void app_main(void) {
   } else {
     ESP_LOGI(TAG, "Sendspin disabled in settings");
   }
-#endif
-#if defined(CONFIG_SENDSPIN_ENABLE) || defined(CONFIG_AURACAST_SINK)
   audio_receiver_set_activity_callback(on_airplay_activity);
 #endif
   web_server_start(80);
@@ -617,34 +444,7 @@ void app_main(void) {
                      NULL);
   log_dram("web server");
 
-#ifdef CONFIG_USB_AUDIO_SINK
-  {
-    // Before AirPlay: its tasks and buffers need internal RAM, and on a board
-    // carrying a display and Ethernet as well, AirPlay starting first left
-    // too little for the TinyUSB task to be created.
-    //
-    // The host can stream with no network configured, in which case
-    // start_airplay_services() has never run and I2S is still unopened.
-    esp_err_t out_err = ensure_audio_output();
-    if (out_err != ESP_OK) {
-      ESP_LOGE(TAG, "Audio output init failed: %s", esp_err_to_name(out_err));
-    }
-    esp_err_t usb_err = usb_audio_sink_init(on_usb_audio_state_changed);
-    if (usb_err != ESP_OK) {
-      ESP_LOGE(TAG, "USB audio sink init failed: %s", esp_err_to_name(usb_err));
-    }
-    log_dram("usb audio");
-  }
-#endif
-
-  bool connected = eth_available || wifi_is_connected();
-  bool output_owned = false;
-#ifdef CONFIG_USB_AUDIO_SINK
-  // A host already streaming owns the output; the sink restarts AirPlay
-  // itself once it goes idle.
-  output_owned = usb_audio_sink_is_streaming();
-#endif
-  if (connected && !output_owned) {
+  if (eth_available || wifi_is_connected()) {
     start_airplay_services();
   }
 
@@ -674,25 +474,10 @@ void app_main(void) {
   wifi_set_idle_power_save(!playback_events_any_connected());
 #endif
 
-#ifdef CONFIG_AURACAST_SINK
-  {
-    // After AirPlay: it plays only while the output is free, and needs the
-    // output initialized even with no network.
-    esp_err_t out_err = ensure_audio_output();
-    esp_err_t au_err = out_err == ESP_OK ? auracast_sink_init() : out_err;
-    if (au_err != ESP_OK) {
-      ESP_LOGE(TAG, "Auracast init failed: %s", esp_err_to_name(au_err));
-    }
-    log_dram("auracast");
-  }
-#endif
-
   // Boot baseline: free internal DRAM once WiFi (and BT, where enabled) are
   // resident but before any stream is active.  Compare against the
   // "Buffered start" log to see the headroom available for WiFi/TCP buffers.
   log_dram("boot baseline");
-
-  buttons_init();
 
   while (1) {
     vTaskDelay(pdMS_TO_TICKS(10000));

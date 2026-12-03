@@ -11,7 +11,7 @@
 #include "freertos/FreeRTOS.h"
 
 /**
- * Priority of the playback task in every output backend.
+ * Priority of the output's playback task.
  *
  * It MUST outrank every audio source task (realtime UDP receiver = 8,
  * control receiver = 7, buffered TCP reader = 5) because the source tasks
@@ -40,7 +40,7 @@ typedef enum {
 } audio_channel_mode_t;
 
 /**
- * Initialize the audio output backend (I2S / SPDIF / USB UAC).
+ * Initialize the I2S output.
  */
 esp_err_t audio_output_init(void);
 
@@ -74,8 +74,8 @@ esp_err_t audio_output_write(const void *data, size_t bytes, TickType_t wait);
 
 /**
  * Write PCM through the same processing AirPlay gets (channel mode, software
- * EQ, software volume) before it reaches I2S. For the USB and Bluetooth
- * sinks, which run while the AirPlay playback task is idle.
+ * EQ, software volume) before it reaches I2S. For the Bluetooth sink, which
+ * runs while the AirPlay playback task is idle.
  *
  * Partial frames are carried over to the next call, so @p bytes need not be
  * a multiple of the frame size.
@@ -162,8 +162,8 @@ typedef size_t (*audio_output_source_fn)(int16_t *buffer, size_t samples);
 /**
  * Redirect the playback task away from the AirPlay receiver.
  *
- * The three backends share one playback task and one DMA ring, so a second
- * scheduler (currently only Sendspin) cannot simply write alongside it.  It
+ * There is one playback task and one DMA ring, so a second scheduler
+ * (Sendspin) cannot simply write alongside it.  It
  * installs itself here instead and the task pulls from it exactly as it does
  * from audio_receiver_read().  Passing NULL restores the AirPlay receiver.
  *
@@ -173,9 +173,9 @@ typedef size_t (*audio_output_source_fn)(int16_t *buffer, size_t samples);
 void audio_output_set_source(audio_output_source_fn source);
 
 /**
- * Pull the next block from whichever source is installed.  Backends call
- * this instead of audio_receiver_read() so the redirection above applies
- * uniformly to I2S, S/PDIF and USB.
+ * Pull the next block from whichever source is installed.  The playback task
+ * calls this instead of audio_receiver_read() so the redirection above
+ * applies.
  */
 size_t audio_output_read_source(int16_t *buffer, size_t samples);
 
@@ -204,25 +204,6 @@ void audio_output_set_channel_mode(audio_channel_mode_t mode);
  */
 audio_channel_mode_t audio_output_get_channel_mode(void);
 
-/**
- * True when the DAC configuration already fixes the per-output routing, in
- * which case the mode is forced to STEREO and set/cycle are ignored.
- */
-bool audio_output_channel_mode_locked(void);
-
-/**
- * True when a DSP flow makes the channel selection instead of the software
- * downmix. The outputs are then crossover ways rather than left and right, so
- * STEREO means the (L+R)/2 mix and only LEFT and RIGHT pick a single channel.
- */
-bool audio_output_channel_mode_in_dsp(void);
-
-/**
- * Whether one output can be delayed on its own (audio_delay.h): only where
- * each I2S slot feeds one output, not bridged, beside a second amplifier, or
- * with a DSP routing ahead of it that the software side cannot take over.
- */
-bool audio_output_delay_supported(void);
 /** An output's delay in microseconds, 0 for none. */
 uint32_t audio_output_get_delay_us(int ch);
 /** Set and save an output's delay, clamped to AUDIO_DELAY_MAX_US. */

@@ -1,4 +1,4 @@
-# Emulator builds (QEMU, e.g. the MCH2022 badge emulator): the network is the
+# The badge emulator (emu/ in the workspace): the network is the
 # OpenCores Ethernet MAC QEMU emulates (-nic user,model=open_eth). QEMU has no
 # Wi-Fi or Bluetooth radio, so with Ethernet up the firmware never starts
 # Wi-Fi; leave Bluetooth out of these builds.

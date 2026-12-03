@@ -325,7 +325,7 @@ var HAS_FREQ=[0,1,1,1,1,1,1,1,1,1,0];
 var HAS_Q   =[0,1,0,0,0,0,0,0,0,0,0];
 var HAS_BW  =[0,0,1,0,0,0,0,1,1,1,0];
 var HAS_GAIN=[0,1,1,1,1,0,0,0,0,0,0];
-/* Matches the clamps in tas58xx_bq_design(), so the plot cannot promise a
+/* Matches the clamps in bq_design(), so the plot cannot promise a
    filter the part will not be given. */
 var F_MIN=1,Q_MIN=0.1,Q_MAX=20,G_MIN=-20,G_MAX=20,R_MIN=0.1,R_MAX=3;
 
@@ -436,7 +436,7 @@ function notchBq(freq,bw,sr,allpass){
 }
 function unity(){return {b0:1,b1:0,b2:0,a1:0,a2:0};}
 
-/* Mirrors tas58xx_bq_design(): same clamps, same fall back to unity when a
+/* Mirrors bq_design(): same clamps, same fall back to unity when a
    filter cannot be built. Polarity is the numerator's sign, so it applies to
    a bypassed slot too — that is how a slot becomes a plain phase flip. */
 function designBq(b,sr){
@@ -2529,7 +2529,7 @@ function keyIndex(keys,v){
     return v===Math.floor(v)&&v>=0&&v<keys.length?v:-1;
   return keys.indexOf(v);
 }
-/* The limits are the firmware's own, from tas58xx_bq_validate(), so a file
+/* The limits are the firmware's own, from bq_validate(), so a file
    that loads here is one Apply will not refuse. Returns the filter, or why
    it is not one. */
 function bqIn(o){

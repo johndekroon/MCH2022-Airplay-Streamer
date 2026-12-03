@@ -42,28 +42,18 @@ set( SRC_FILES
     "network/ntp_clock.c"
     "network/socket_utils.c"
     "network/web_server.c"
-    "network/ota.c"
     "network/dns_server.c"
     "network/log_stream.c"
-    "led.c"
-    "buttons.c"
     "playback_control.c"
     "playback_events.c"
     "dacp_client.c"
 )
 
-# Select audio output implementation at compile time. audio_output_common.c
-# carries weak defaults for the optional entry points, so a backend only has
-# to implement what it actually supports.
+# audio_output_common.c carries weak defaults for the optional entry points.
 list(APPEND SRC_FILES "audio/audio_output_common.c")
-if(CONFIG_AUDIO_OUTPUT_SPDIF)
-    list(APPEND SRC_FILES "audio/audio_output_spdif.c")
-elseif(CONFIG_AUDIO_OUTPUT_USB)
-    list(APPEND SRC_FILES "audio/audio_output_usb.c")
-else()
-    list(APPEND SRC_FILES "audio/audio_output.c")
-    list(APPEND SRC_FILES "audio/audio_delay.c")
-endif()
+list(APPEND SRC_FILES "audio/audio_output.c")
+list(APPEND SRC_FILES "audio/audio_delay.c")
+list(APPEND SRC_FILES "audio/audio_eq.c")
 
 # Bluetooth A2DP sink (only available on ESP32 with Classic BT)
 if(CONFIG_BT_A2DP_ENABLE)
@@ -71,27 +61,8 @@ if(CONFIG_BT_A2DP_ENABLE)
     list(APPEND SRC_FILES "bt_coex.c")
 endif()
 
-# Software parametric EQ for DACs without a DSP (I2S backend only), also
-# lent to a TAS58xx to compare its own EQ against
-if(CONFIG_AUDIO_EQ)
-    list(APPEND SRC_FILES "audio/audio_eq.c")
-endif()
-if(CONFIG_SOFTWARE_EQ_AB)
-    list(APPEND SRC_FILES "audio/eq_ab.c")
-endif()
-
-# USB Audio Class sink (host -> I2S, chips with USB OTG only)
-if(CONFIG_USB_AUDIO_SINK)
-    list(APPEND SRC_FILES "audio/usb_audio_sink.c")
-endif()
-
-# Auracast (LE Audio broadcast) receiver as an output source (flow3r)
-if(CONFIG_AURACAST_SINK)
-    list(APPEND SRC_FILES "audio/auracast_sink.c")
-endif()
-
-# Ethernet: W5500 on SPI, or QEMU's OpenCores MAC for emulator builds
-if(CONFIG_ETH_W5500_ENABLED OR CONFIG_ETH_USE_OPENETH)
+# Ethernet: QEMU's OpenCores MAC, for the emulator build
+if(CONFIG_ETH_USE_OPENETH)
     list(APPEND SRC_FILES "network/ethernet.c")
 endif()
 
@@ -113,7 +84,6 @@ set( INC_DIRS
     "hap" 
     "network"
     "sendspin"
-    "usb"
 )
 
 set( DEPS
@@ -133,28 +103,12 @@ set( DEPS
     mbedtls
     esp_driver_ledc
     boards
-    dac
-    dac_tas58xx
-    dac_tas57xx
-    dac_pcm51xx
-    dac_max98091
-    husb238a
+    biquad
     display
     audio-resampler
     esp_eth
-    spiffs_storage
-    le_audio_bis
+    bt
 )
-
-# Bluetooth component only needed when A2DP is enabled
-#if(CONFIG_BT_A2DP_ENABLE)
-    list(APPEND DEPS bt)
-#endif()
-
-# Ethernet component only needed when W5500 is enabled
-#if(CONFIG_ETH_W5500_ENABLED)
-    list(APPEND DEPS esp_eth)
-#endif()
 
 idf_component_register(
     SRCS ${SRC_FILES}
@@ -162,25 +116,22 @@ idf_component_register(
     PRIV_REQUIRES ${DEPS}
 )
 
-# Boards without a SPIFFS storage partition serve the web UI from the
-# firmware itself. Generated while configuring rather than as a build step:
-# PlatformIO compiles from CMake's file list and never runs custom commands.
-# A changed page re-runs the configuration.
-if(CONFIG_WEB_UI_EMBEDDED)
-    idf_build_get_property(python PYTHON)
-    file(GLOB www_files "${PROJECT_DIR}/data/www/*")
-    set(www_gen "${PROJECT_DIR}/scripts/gen_www_embedded.py")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-                 ${www_files} "${www_gen}")
-    set(www_c "${CMAKE_CURRENT_BINARY_DIR}/www_embedded.c")
-    execute_process(
-        COMMAND ${python} "${www_gen}" "${PROJECT_DIR}/data/www" "${www_c}"
-        RESULT_VARIABLE www_result)
-    if(NOT www_result EQUAL 0)
-        message(FATAL_ERROR "Embedding the web UI failed")
-    endif()
-    target_sources(${COMPONENT_LIB} PRIVATE "${www_c}")
+# The web UI is served from the firmware itself. Generated while configuring
+# rather than as a build step: PlatformIO compiles from CMake's file list and
+# never runs custom commands. A changed page re-runs the configuration.
+idf_build_get_property(python PYTHON)
+file(GLOB www_files "${PROJECT_DIR}/data/www/*")
+set(www_gen "${PROJECT_DIR}/scripts/gen_www_embedded.py")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+             ${www_files} "${www_gen}")
+set(www_c "${CMAKE_CURRENT_BINARY_DIR}/www_embedded.c")
+execute_process(
+    COMMAND ${python} "${www_gen}" "${PROJECT_DIR}/data/www" "${www_c}"
+    RESULT_VARIABLE www_result)
+if(NOT www_result EQUAL 0)
+    message(FATAL_ERROR "Embedding the web UI failed")
 endif()
+target_sources(${COMPONENT_LIB} PRIVATE "${www_c}")
 
 # Counts what the mDNS component queues and drops (mdns_airplay_diag()): it
 # drops silently when its action queue is full. Also counts its service timer
@@ -190,31 +141,3 @@ target_link_libraries(${COMPONENT_LIB} INTERFACE
                       "-Wl,--wrap=mdns_priv_send_packets")
 idf_component_get_property(mdns_dir espressif__mdns COMPONENT_DIR)
 target_include_directories(${COMPONENT_LIB} PRIVATE "${mdns_dir}/private_include")
-
-# Enable function wrapping for abort() to intercept panics and mute GPIO
-if(CONFIG_BOARD_SQUEEZEAMP_COMMON)
-    target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=abort")
-endif()
-
-# Composite UAC + HID device. CONFIG_USB_DEVICE_UAC_AS_PART makes
-# usb_device_uac withhold its own descriptors, tusb_config.h and include paths
-# so we can add the HID interface; we have to supply all three instead.
-if(CONFIG_USB_AUDIO_SINK AND CONFIG_USB_DEVICE_UAC_AS_PART)
-    idf_build_get_property(build_components BUILD_COMPONENTS)
-    if(tinyusb IN_LIST build_components)
-        set(tinyusb_name tinyusb)
-    else()
-        set(tinyusb_name espressif__tinyusb)
-    endif()
-    idf_component_get_property(tusb_lib ${tinyusb_name} COMPONENT_LIB)
-    idf_component_get_property(uac_dir espressif__usb_device_uac COMPONENT_DIR)
-    target_include_directories(${tusb_lib} PUBLIC
-        "${COMPONENT_DIR}/usb" "${uac_dir}/tusb_uac")
-    # Compiled into TinyUSB rather than main: CFG_TUSB_MCU and the OS include
-    # path are set on that target only, and both files include tusb.h.
-    # PRIVATE, not PUBLIC: an INTERFACE copy propagates to every dependent and
-    # PlatformIO then compiles the sources twice.
-    target_sources(${tusb_lib} PRIVATE
-        "${COMPONENT_DIR}/usb/usb_descriptors.c"
-        "${COMPONENT_DIR}/usb/usb_hid_control.c")
-endif()

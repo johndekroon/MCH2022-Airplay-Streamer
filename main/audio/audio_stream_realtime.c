@@ -31,11 +31,7 @@
 #define RESEND_MAX_REQUESTS 16
 #define RESEND_REPORT_US    1000000
 
-#if CONFIG_FREERTOS_UNICORE
-#define AUDIO_TASK_CORE 0
-#else
 #define AUDIO_TASK_CORE 1
-#endif
 
 // Packet buffers are allocated once from SPIRAM. Tasks are created dynamically:
 // restartable static TCBs can be corrupted if a new task reuses the TCB before

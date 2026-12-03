@@ -20,7 +20,6 @@
 
 #include "playback_control.h"
 
-#include "dac.h"
 #include "dacp_client.h"
 #include "playback_events.h"
 #include "rtsp_remote.h"
@@ -32,10 +31,6 @@
 
 #ifdef CONFIG_BT_A2DP_ENABLE
 #include "a2dp_sink.h"
-#endif
-
-#ifdef CONFIG_USB_AUDIO_SINK
-#include "usb_hid_control.h"
 #endif
 
 #ifdef CONFIG_SENDSPIN_ENABLE
@@ -61,11 +56,10 @@ esp_err_t playback_control_init(void) {
 void playback_control_set_source(playback_source_t source) {
   if (s_muted) {
     // The muting source is on its way out, so clearing the flag alone would
-    // leave the DAC parked at the mute floor for whoever takes the output
-    // next. Restore the level here rather than emitting a playing event.
+    // leave the output at the mute floor for whoever takes it next. Restore
+    // the level here rather than emitting a playing event.
     s_muted = false;
     settings_set_volume(s_pre_mute_db);
-    dac_set_volume(s_pre_mute_db);
   }
   // After the restore, so a level changed while muted is what gets written.
   settings_persist_volume();
@@ -183,15 +177,6 @@ void playback_control_play_pause(void) {
     bt_a2dp_send_playpause();
     break;
 #endif
-#ifdef CONFIG_USB_AUDIO_SINK
-  case PLAYBACK_SOURCE_USB:
-    usb_hid_control_send(USB_HID_KEY_PLAY_PAUSE);
-    break;
-#endif
-  case PLAYBACK_SOURCE_AURACAST:
-    // A broadcast cannot be paused from here: play/pause mutes it.
-    playback_control_set_muted(!s_muted);
-    break;
 #ifdef CONFIG_SENDSPIN_ENABLE
   case PLAYBACK_SOURCE_SENDSPIN:
     // The protocol has no toggle, so pick the command from what the server
@@ -212,17 +197,11 @@ void playback_control_volume_up(void) {
   switch (s_source) {
   case PLAYBACK_SOURCE_AIRPLAY:
   case PLAYBACK_SOURCE_SENDSPIN:
-  case PLAYBACK_SOURCE_AURACAST:
     local_adjust_volume(VOLUME_STEP_DB);
     break;
 #ifdef CONFIG_BT_A2DP_ENABLE
   case PLAYBACK_SOURCE_BLUETOOTH:
     bt_a2dp_send_volume_up();
-    break;
-#endif
-#ifdef CONFIG_USB_AUDIO_SINK
-  case PLAYBACK_SOURCE_USB:
-    usb_hid_control_send(USB_HID_KEY_VOLUME_UP);
     break;
 #endif
   default:
@@ -234,17 +213,11 @@ void playback_control_volume_down(void) {
   switch (s_source) {
   case PLAYBACK_SOURCE_AIRPLAY:
   case PLAYBACK_SOURCE_SENDSPIN:
-  case PLAYBACK_SOURCE_AURACAST:
     local_adjust_volume(-VOLUME_STEP_DB);
     break;
 #ifdef CONFIG_BT_A2DP_ENABLE
   case PLAYBACK_SOURCE_BLUETOOTH:
     bt_a2dp_send_volume_down();
-    break;
-#endif
-#ifdef CONFIG_USB_AUDIO_SINK
-  case PLAYBACK_SOURCE_USB:
-    usb_hid_control_send(USB_HID_KEY_VOLUME_DOWN);
     break;
 #endif
   default:
@@ -265,11 +238,6 @@ void playback_control_next(void) {
 #ifdef CONFIG_BT_A2DP_ENABLE
   case PLAYBACK_SOURCE_BLUETOOTH:
     bt_a2dp_send_next();
-    break;
-#endif
-#ifdef CONFIG_USB_AUDIO_SINK
-  case PLAYBACK_SOURCE_USB:
-    usb_hid_control_send(USB_HID_KEY_NEXT);
     break;
 #endif
 #ifdef CONFIG_SENDSPIN_ENABLE
@@ -297,11 +265,6 @@ void playback_control_prev(void) {
     bt_a2dp_send_prev();
     break;
 #endif
-#ifdef CONFIG_USB_AUDIO_SINK
-  case PLAYBACK_SOURCE_USB:
-    usb_hid_control_send(USB_HID_KEY_PREV);
-    break;
-#endif
 #ifdef CONFIG_SENDSPIN_ENABLE
   case PLAYBACK_SOURCE_SENDSPIN:
     sendspin_send_command(SENDSPIN_CMD_PREVIOUS);
@@ -323,7 +286,6 @@ void playback_control_set_muted(bool muted) {
   }
   if (muted) {
     (void)settings_get_volume(&s_pre_mute_db);
-    dac_set_volume(VOLUME_MIN_DB);
     s_muted = true;
     // Only a session can be paused: with nothing connected, the event would
     // make an idle input look connected, and the unmute one look playing.
@@ -333,10 +295,7 @@ void playback_control_set_muted(bool muted) {
     ESP_LOGI(TAG, "Muted locally (was %.1f dB)", s_pre_mute_db);
   } else {
     s_muted = false;
-    // Muting left the cached level alone, so settings_set_volume() may see no
-    // change and skip the DAC. Drive it directly to leave the mute floor.
     settings_set_volume(s_pre_mute_db);
-    dac_set_volume(s_pre_mute_db);
     if (playback_events_source_active(s_source)) {
       playback_events_emit(s_source, PLAYBACK_EVENT_PLAYING, NULL);
     }
@@ -363,18 +322,12 @@ void playback_control_toggle_mute(void) {
   switch (s_source) {
   case PLAYBACK_SOURCE_AIRPLAY:
   case PLAYBACK_SOURCE_SENDSPIN:
-  case PLAYBACK_SOURCE_AURACAST:
     playback_control_set_muted(!s_muted);
     break;
 #ifdef CONFIG_BT_A2DP_ENABLE
   case PLAYBACK_SOURCE_BLUETOOTH:
     // Bluetooth uses AVRCP absolute volume — no dedicated mute. Log.
     ESP_LOGI(TAG, "Bluetooth: mute toggle not supported (use source device)");
-    break;
-#endif
-#ifdef CONFIG_USB_AUDIO_SINK
-  case PLAYBACK_SOURCE_USB:
-    usb_hid_control_send(USB_HID_KEY_MUTE);
     break;
 #endif
   default:
