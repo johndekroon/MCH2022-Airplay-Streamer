@@ -83,3 +83,16 @@ jobs:
         with:
           name: ${{ matrix.name }}
           path: build/airplay2-receiver.bin
+
+      # main.bin, icon.png and README.md, ready for the Hatchery's upload
+      # form (docs/hatchery.md).
+      - name: Bundle for the Hatchery
+        if: matrix.name == 'mch2022-bt'
+        run: python3 scripts/hatchery_bundle.py build/airplay2-receiver.bin hatchery-upload
+
+      - name: Upload the Hatchery bundle
+        if: matrix.name == 'mch2022-bt'
+        uses: actions/upload-artifact@v6
+        with:
+          name: hatchery
+          path: hatchery-upload/
