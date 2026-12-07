@@ -15,7 +15,7 @@
  * The backlight belongs to the board (board_display_backlight()); it goes
  * off after the "Screen off after" setting (CONFIG_DISPLAY_BLANK_TIMEOUT_MS
  * until changed in the menu) on the ready screen and comes
- * back on any button, connection or volume change.
+ * back on any button, connection or volume change, or when the badge moves.
  */
 
 #include "display.h"

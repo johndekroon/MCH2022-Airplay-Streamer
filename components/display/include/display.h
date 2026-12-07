@@ -13,7 +13,7 @@
 /** Things the board tells the display about that it cannot see for itself. */
 typedef enum {
   DISPLAY_HINT_SKIP_UNAVAILABLE, ///< a skip the sender cannot act on
-  DISPLAY_HINT_ACTIVITY,         ///< a button was used
+  DISPLAY_HINT_ACTIVITY,         ///< a button was used, or the badge moved
 } display_hint_t;
 
 /** The badge's buttons, as the menus see them. */

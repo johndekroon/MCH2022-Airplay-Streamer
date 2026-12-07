@@ -157,6 +157,32 @@ int main(void) {
   assert(mch2022_orientation_update(&o, 700));
   assert(!o.upside_down);
 
+  // Motion: noise around where it rests is not a move.
+  mch2022_motion_t m;
+  const int lying[3] = {10, -20, 975};
+  mch2022_motion_init(&m, lying);
+  const int noise[][3] = {{14, -25, 970}, {5, -16, 981}, {60, -20, 975},
+                          {-40, 30, 925}};
+  for (size_t i = 0; i < sizeof(noise) / sizeof(noise[0]); i++) {
+    assert(!mch2022_motion_update(&m, noise[i]));
+  }
+  // Picked up: tilted, and that is the new rest.
+  const int tilted[3] = {10, -200, 950};
+  assert(mch2022_motion_update(&m, tilted));
+  assert(!mch2022_motion_update(&m, tilted));
+  // A slow turn, a little each reading, adds up.
+  int slow[3] = {10, -200, 950};
+  int moves = 0;
+  for (int i = 0; i < 10; i++) {
+    slow[1] += 40;
+    moves += mch2022_motion_update(&m, slow);
+  }
+  assert(moves == 2); // at +160 and at +320
+  // A tap sideways and back: one move each way.
+  const int tap[3] = {300, 200, 950};
+  assert(mch2022_motion_update(&m, tap));
+  assert(mch2022_motion_update(&m, slow));
+
   printf("mch2022 buttons: all tests passed\n");
   return 0;
 }

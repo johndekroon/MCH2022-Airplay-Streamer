@@ -11,7 +11,8 @@
  * GPIO34 low when a button changed. The register map is the one of the RP2040
  * firmware the badges run (badgeteam/mch2022-firmware-rp2040,
  * i2c_peripheral.c). The BNO055 on the same bus tells which way up the badge
- * is held, for turning the screen and the joystick over.
+ * is held, for turning the screen and the joystick over, and when it is
+ * moved, which wakes the screen.
  */
 
 #include "iot_board.h"
@@ -193,17 +194,28 @@ static esp_err_t bno055_start(void) {
   return ESP_OK;
 }
 
+typedef struct {
+  mch2022_orientation_t orientation;
+  mch2022_motion_t motion;
+} accel_state_t;
+
+// Turns the screen over with the badge, and wakes it when the badge is moved.
 static void orientation_task(void *arg) {
-  mch2022_orientation_t *o = arg;
+  accel_state_t *a = arg;
   while (true) {
     vTaskDelay(pdMS_TO_TICKS(ORIENTATION_POLL_MS));
     int acc[3];
-    if (bno055_read(acc) == ESP_OK &&
-        mch2022_orientation_update(o, BNO055_UP_SIGN * acc[BNO055_UP_AXIS])) {
+    if (bno055_read(acc) != ESP_OK) {
+      continue;
+    }
+    if (mch2022_orientation_update(&a->orientation,
+                                   BNO055_UP_SIGN * acc[BNO055_UP_AXIS])) {
       ESP_LOGI(TAG, "Badge turned %s (%d, %d, %d)",
-               o->upside_down ? "upside down" : "upright", acc[0], acc[1],
-               acc[2]);
-      atomic_store(&s_upside_down, o->upside_down);
+               a->orientation.upside_down ? "upside down" : "upright", acc[0],
+               acc[1], acc[2]);
+      atomic_store(&s_upside_down, a->orientation.upside_down);
+    }
+    if (mch2022_motion_update(&a->motion, acc)) {
       display_hint(DISPLAY_HINT_ACTIVITY);
     }
   }
@@ -212,7 +224,7 @@ static void orientation_task(void *arg) {
 // Reads the way up once now, so the first frame is drawn the right way, then
 // follows it in a task.
 static void start_orientation(void) {
-  static mch2022_orientation_t s_orientation;
+  static accel_state_t s_accel;
   int acc[3] = {0};
   esp_err_t err = bno055_start();
   // Out of suspend the accelerometer takes a while for its first sample;
@@ -229,13 +241,14 @@ static void start_orientation(void) {
              esp_err_to_name(err));
     return;
   }
-  mch2022_orientation_init(&s_orientation,
+  mch2022_orientation_init(&s_accel.orientation,
                            BNO055_UP_SIGN * acc[BNO055_UP_AXIS]);
-  atomic_store(&s_upside_down, s_orientation.upside_down);
+  mch2022_motion_init(&s_accel.motion, acc);
+  atomic_store(&s_upside_down, s_accel.orientation.upside_down);
   ESP_LOGI(TAG, "BNO055 ready, %s (%d, %d, %d)",
-           s_orientation.upside_down ? "upside down" : "upright", acc[0],
+           s_accel.orientation.upside_down ? "upside down" : "upright", acc[0],
            acc[1], acc[2]);
-  if (xTaskCreate(orientation_task, "mch2022_orient", 2560, &s_orientation, 3,
+  if (xTaskCreate(orientation_task, "mch2022_orient", 2560, &s_accel, 3,
                   NULL) != pdPASS) {
     ESP_LOGE(TAG, "No memory for the orientation task");
   }
@@ -621,8 +634,8 @@ static void import_launcher_wifi(void) {
                                   : username[0] != '\0';
   if (enterprise) {
     ESP_LOGW(TAG,
-             "Launcher network \"%s\" uses WPA2-Enterprise; set up a "
-             "network in the web UI",
+             "Launcher network \"%s\" uses WPA2-Enterprise, which this "
+             "app cannot join; choose another in the launcher",
              ssid);
     return;
   }
