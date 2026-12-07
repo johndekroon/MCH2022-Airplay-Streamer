@@ -50,7 +50,7 @@ typedef void (*sendspin_activity_cb_t)(bool active);
 esp_err_t sendspin_init(sendspin_activity_cb_t callback);
 
 /**
- * Attach the WebSocket endpoint to the running web server and start the
+ * Attach the WebSocket endpoint to the running HTTP server and start the
  * housekeeping task (clock sync, state reporting, mDNS advertisement).
  */
 esp_err_t sendspin_register(httpd_handle_t server);

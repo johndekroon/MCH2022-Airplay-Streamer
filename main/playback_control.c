@@ -107,7 +107,7 @@ static float dacp_percent_to_db(float percent) {
 }
 
 // Apply a level to the DAC without disturbing mute, and keep the cached
-// setting in step so the web UI and the level getter agree.
+// setting in step so the screen and the level getter agree.
 static void apply_level(float db) {
   if (s_muted) {
     s_pre_mute_db = db;
@@ -116,7 +116,7 @@ static void apply_level(float db) {
   }
 }
 
-// A level set on this device (buttons, web UI). An AirPlay session has to hear
+// A level set on this device (buttons, menu). An AirPlay session has to hear
 // about it as well as the DAC: on a DAC with no volume control of its own, the
 // session's level is what scales the samples.
 static void set_local_level(float db) {

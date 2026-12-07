@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.22.1)
 
 # Read firmware version from version.txt, then tag it with the commit it was
 # built from (and -dirty if the tree has uncommitted changes) so the version
-# shown in the web UI and mDNS TXT record ("fv") identifies the exact build.
+# shown on the About page and in the mDNS TXT record ("fv") identifies the exact build.
 # esp_app_format truncates PROJECT_VER to 31 chars + NUL, so this always fits.
 file(READ "${CMAKE_SOURCE_DIR}/version.txt" PROJECT_VER)
 string(STRIP "${PROJECT_VER}" PROJECT_VER)

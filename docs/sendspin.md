@@ -24,7 +24,7 @@ can be paired so that it is authenticated too.
 - The `metadata@v1` role: title, artist, album and progress reach the badge's screen on
   the same event bus AirPlay and Bluetooth use
 - Volume and mute: the server can set either, and the badge reports its own back, so a
-  change made with the badge's buttons or the web UI shows up in the server's UI
+  change made with the badge's buttons or menu shows up in the server's UI
 - The `controller@v1` role: the badge's play/pause, next and previous buttons drive the
   server's queue, the way DACP does for AirPlay
 - **Two pairing methods**: a **static PIN**, an eight-digit code the badge shows, and the
@@ -43,8 +43,9 @@ can be paired so that it is authenticated too.
 
 ## How it works
 
-The Sendspin endpoint lives on the existing web server, at `ws://<badge>/sendspin`. No
-second HTTP server is started; the endpoint costs one URI handler and two sockets.
+The Sendspin endpoint is a WebSocket at `ws://<badge>/sendspin`, on an HTTP server that
+only starts while Sendspin is on and serves nothing else. It costs one URI handler and two
+sockets.
 
 ```mermaid
 flowchart LR
@@ -124,13 +125,8 @@ for, and the **Pairing PSK** every client is required to support.
 ### Static PIN
 
 On first start the badge draws an eight-digit PIN and keeps it in NVS. Once Sendspin is
-running, the badge shows it under **Settings › Streaming › Sendspin**, and the web UI's
-Speaker page shows it as **Pairing PIN**. It is also in the boot log, and in
-`/api/system/info` as `sendspin_pairing_pin`:
-
-```bash
-curl -s http://<badge>/api/system/info | grep pairing_pin
-```
+running, the badge shows it under **Settings › Streaming › Sendspin**. It is also in the
+boot log.
 
 Type it into the server when it asks. The two then run a **CPace** PAKE, a balanced
 password-authenticated key exchange over Curve25519, which turns those eight digits into
@@ -149,12 +145,8 @@ payload = client_key (32 bytes) ‖ pairing_psk (32 bytes)
 token   = "SP:0" + base32(payload), padding stripped, every '2' rewritten as '9'
 ```
 
-The result is 107 characters. Read it from the boot log, or from `/api/system/info` as
-`sendspin_pairing_token`:
-
-```bash
-curl -s http://<badge>/api/system/info | grep pairing_token
-```
+The result is 107 characters, too long for the screen. Read it from the boot log on the
+first USB serial port (`pairing token SP:0...`).
 
 Paste it into the server. In Music Assistant that is the Sendspin provider's pairing field.
 The server then opens a connection keyed with the pairing PSK and activates the `pairing`
@@ -170,40 +162,23 @@ servers; a fifth pairing evicts the oldest.
 ### Forgetting servers
 
 There are only four slots, so a badge that has been paired with servers that no longer
-exist will start evicting the ones that do. Clear them all with **Forget paired servers**
-on the web UI's Speaker page, or:
-
-```bash
-curl -X POST http://<badge>/api/sendspin/unpair
-```
-
-The badge keeps its identity, its token and its PIN, so any server can pair again.
+exist will start evicting the oldest. Clear them all with **Forget paired servers** under
+**Settings › Streaming › Sendspin**; the badge asks first. It keeps its identity, its
+token and its PIN, so any server can pair again.
 
 This only forgets the badge's half. A pairing record lives at both ends, and clearing one
 side strands the other: the server keeps offering a PSK the badge can no longer resolve,
 the handshake aborts, and neither end reports why. Music Assistant logs that abort at
 debug level and then retries forever, so it looks like a badge that has stopped
-answering. Unpairing from the **server's** UI is the route that prunes both records.
-Prefer it whenever the server is reachable.
-
-Because of that, the endpoint refuses with **409 Conflict** while a server is connected,
-which is exactly when the server-side control is available to you. With nothing connected
-the request goes through, since that is the case the endpoint exists for. To clear the
-records anyway, when you know the server is gone for good:
-
-```bash
-curl -X POST 'http://<badge>/api/sendspin/unpair?force=1'
-```
+answering. Unpairing from the **server's** UI is the route that prunes both records, so
+prefer it whenever the server is reachable. That is why the badge only offers it while no
+server is connected: a connected one can be unpaired on the server.
 
 ### Getting out of a stale pairing
 
-If a server is already stuck in that loop, the badge can escape without anyone editing the
-server's store: give it a new identity, with **New identity** on the Speaker page, or:
-
-```bash
-curl -X POST http://<badge>/api/sendspin/reset-identity
-curl -X POST http://<badge>/api/system/restart
-```
+If a server is already stuck in that loop (the log says *server referenced an unknown
+PSK*), the badge can escape without anyone editing the server's store: give it a new
+identity with **New identity** on the same page, then **Restart now**.
 
 The badge's `client_id` is the public half of its Noise static key, and that is what a
 server looks its records up by. A fresh key means the server finds nothing, falls back to
@@ -212,11 +187,9 @@ restart is what re-announces over mDNS; servers generally connect on discovery r
 retrying a dead address.
 
 The pairing token changes too, because it carries the public key. The PIN does not, and
-neither does the pairing PSK, so the second half of the token stays the same. Existing
-pairing records are dropped with the old identity, since nothing can reach them again.
-
-The server is left holding a stale record and, usually, a dead player entry. Both are
-harmless and both can be removed from the server's own UI once the badge is back.
+neither does the pairing PSK. Existing pairing records are dropped with the old identity,
+since nothing can reach them again. The server is left holding a stale record and,
+usually, a dead player entry; both can be removed from the server's own UI.
 
 ### Music Assistant
 
@@ -251,29 +224,13 @@ badge sends when it hands the output back.
 ## Turning it on
 
 Sendspin is built into every badge build, but it starts **switched off**. Turn it on
-under **Settings › Streaming › Sendspin** on the badge, or with the **Sendspin** control
-in the Playback card of the web UI's Speaker page.
+under **Settings › Streaming › Sendspin** on the badge.
 
 It **takes effect on the next restart**: the WebSocket endpoint, the mDNS record and the
 playout timeline are all built once at startup. While it is off none of that is
 allocated. The badge's Streaming page offers **Restart now** while the change waits.
 
-Over HTTP:
-
-```bash
-curl -s http://<badge>/api/sendspin/mode
-# {"enabled": false, "restart_required": false, "success": true}
-
-curl -s -X POST http://<badge>/api/sendspin/mode \
-  -H 'Content-Type: application/json' -d '{"enabled": true}'
-# {"success": true, "restart_required": true}
-
-curl -s -X POST http://<badge>/api/system/restart
-```
-
-`/api/system/info` reports `sendspin_supported` (compiled in), `sendspin_enabled` (the
-saved setting) and `sendspin_active` (whether it is actually running this start). The
-pairing PIN and token are only meaningful once it is active.
+The pairing PIN is only meaningful once it is active.
 
 ## Building
 
@@ -305,8 +262,7 @@ PIN.
 - Until the badge is paired the session is encrypted but **not authenticated**; see
   [Pairing](#pairing). Treat an unpaired badge the way you would treat any other device
   on a network you control
-- The service is advertised on **port 80**, the web server's port, with the endpoint path in
-  the TXT record. A server that ignores the SRV port and assumes Sendspin's default will not
+- The service is advertised on **port 80** with the endpoint path in the TXT record. A server that ignores the SRV port and assumes Sendspin's default will not
   find it
 - `send_ahead` on each chunk is ignored; the timestamp alone decides when audio plays
 - If a chunk arrives after its slot has already been rendered it is dropped, which is

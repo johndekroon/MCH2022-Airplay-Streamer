@@ -130,10 +130,10 @@ static ui_state_t base(ui_mode_t mode) {
   st.mode = mode;
   snprintf(st.device_name, sizeof(st.device_name), "MCH2022 badge");
   st.wifi = true;
+  st.wifi_bars = 3;
   st.bluetooth = true;
   st.has_battery = true;
   st.battery_percent = 82;
-  st.ap_ssid = "MCH2022-AirPlay";
   snprintf(st.ssid, sizeof(st.ssid), "MCH2022");
   snprintf(st.ip, sizeof(st.ip), "192.168.1.42");
   st.volume_percent = 45;
@@ -230,8 +230,8 @@ static int about(ui_row_t *rows, int max) {
   return n;
 }
 
-static int s_eq_mode, s_eq_channel, s_eq_saves;
-static float s_simple[EQ_SIMPLE_BANDS], s_advanced[EQ_ADVANCED_BANDS];
+static int s_eq_mode = EQ_MODE_OFF, s_eq_channel, s_eq_saves;
+static float s_basic[EQ_BASIC_BANDS], s_advanced[EQ_ADVANCED_BANDS];
 static bq_t s_chain[2][EQ_SLOTS];
 
 static int eq_mode(void) {
@@ -241,10 +241,10 @@ static void eq_set_mode(int mode) {
   s_eq_mode = mode;
 }
 static float eq_gain(int mode, int band) {
-  return mode == EQ_MODE_SIMPLE ? s_simple[band] : s_advanced[band];
+  return mode == EQ_MODE_BASIC ? s_basic[band] : s_advanced[band];
 }
 static void eq_set_gain(int mode, int band, float db) {
-  (mode == EQ_MODE_SIMPLE ? s_simple : s_advanced)[band] = db;
+  (mode == EQ_MODE_BASIC ? s_basic : s_advanced)[band] = db;
 }
 static int eq_channel(void) {
   return s_eq_channel;
@@ -320,10 +320,32 @@ static bool sendspin_enabled(void) {
 static void set_sendspin_enabled(bool on) {
   s_sendspin = on;
 }
+// -1: not running this start.
+static int s_ss_paired = -1;
+static bool s_ss_connected;
+static int s_ss_forgets, s_ss_identities;
 static void sendspin_info(char *pin, size_t pin_len, char *server,
                           size_t server_len) {
-  snprintf(pin, pin_len, "2741 0583");
-  snprintf(server, server_len, "Connected");
+  snprintf(pin, pin_len, "%s", s_ss_paired < 0 ? "\xE2\x80\x94" : "2741 0583");
+  if (s_ss_paired < 0) {
+    snprintf(server, server_len, "Not running");
+  } else if (s_ss_connected) {
+    snprintf(server, server_len, "Connected");
+  } else {
+    snprintf(server, server_len, "%d paired", s_ss_paired);
+  }
+}
+static int sendspin_paired(bool *connected) {
+  *connected = s_ss_connected;
+  return s_ss_paired;
+}
+static void sendspin_forget(void) {
+  s_ss_forgets++;
+  s_ss_paired = 0;
+}
+static void sendspin_new_identity(void) {
+  s_ss_identities++;
+  s_ss_paired = 0;
 }
 
 static const menu_env_t k_env = {
@@ -350,6 +372,9 @@ static const menu_env_t k_env = {
     .sendspin_enabled = sendspin_enabled,
     .set_sendspin_enabled = set_sendspin_enabled,
     .sendspin_info = sendspin_info,
+    .sendspin_paired = sendspin_paired,
+    .sendspin_forget = sendspin_forget,
+    .sendspin_new_identity = sendspin_new_identity,
     .restart_pending = restart_pending,
     .restart = restart,
     .about = about,
@@ -401,8 +426,18 @@ static void test_eq(void) {
     }
   }
   press(MENU_IN_A); // Audio
-  press(MENU_IN_A); // Equaliser: Simple
-  assert(s_menu.page == MENU_EQ_SIMPLE);
+  // The Equaliser row says which mode plays.
+  ui_menu_t view;
+  menu_view(&s_menu, &k_env, &view);
+  assert(strcmp(view.rows[0].value, "Off") == 0);
+  render_menu("menu-audio-eq-off");
+  press(MENU_IN_A); // Equaliser: Off
+  assert(s_menu.page == MENU_EQ_OFF);
+  render_menu("eq-off");
+  press(MENU_IN_A); // nothing to change while off
+  assert(s_menu.page == MENU_EQ_OFF && s_eq_mode == EQ_MODE_OFF);
+  press(MENU_IN_SELECT); // Basic
+  assert(s_eq_mode == EQ_MODE_BASIC && s_menu.page == MENU_EQ_BASIC);
   for (int i = 0; i < 6; i++) {
     press(MENU_IN_RIGHT); // bass +3, half a dB a press
   }
@@ -411,17 +446,17 @@ static void test_eq(void) {
   for (int i = 0; i < 4; i++) {
     press(MENU_IN_LEFT); // treble -2
   }
-  assert(s_simple[0] == 3.0f && s_simple[2] == -2.0f);
+  assert(s_basic[0] == 3.0f && s_basic[2] == -2.0f);
   press(MENU_IN_UP);
   press(MENU_IN_UP);
-  render_menu("eq-simple");
+  render_menu("eq-basic");
   hold_button(MENU_IN_RIGHT, 12); // held: faster, and stops at +12
-  assert(s_simple[0] == EQ_GAIN_MAX_DB);
+  assert(s_basic[0] == EQ_GAIN_MAX_DB);
   press(MENU_IN_DOWN);
   press(MENU_IN_DOWN);
   press(MENU_IN_DOWN);
   press(MENU_IN_A); // Reset to flat
-  assert(s_simple[0] == 0.0f && s_simple[2] == 0.0f);
+  assert(s_basic[0] == 0.0f && s_basic[2] == 0.0f);
 
   press(MENU_IN_SELECT); // Advanced
   assert(s_eq_mode == EQ_MODE_ADVANCED && s_menu.page == MENU_EQ_ADVANCED);
@@ -482,11 +517,16 @@ static void test_eq(void) {
   render_menu("eq-pro");
   press(MENU_IN_B); // leaves: saved
   assert(s_menu.page == MENU_AUDIO && s_eq_saves == 1);
+  menu_view(&s_menu, &k_env, &view);
+  assert(strcmp(view.rows[0].value, "Pro") == 0);
   press(MENU_IN_A); // opens the mode in use
   assert(s_menu.page == MENU_EQ_PRO);
-  press(MENU_IN_SELECT); // back to Simple
-  assert(s_eq_mode == EQ_MODE_SIMPLE);
+  press(MENU_IN_SELECT); // round to Off
+  assert(s_eq_mode == EQ_MODE_OFF && s_menu.page == MENU_EQ_OFF);
+  press(MENU_IN_SELECT); // and Basic again, its settings kept
+  assert(s_eq_mode == EQ_MODE_BASIC && s_basic[0] == 0.0f);
   press(MENU_IN_B);
+  assert(s_menu.page == MENU_AUDIO && s_eq_saves == 2);
   press(MENU_IN_B);
   printf("mch2022 menu: equaliser ok\n");
 }
@@ -619,9 +659,48 @@ static void test_menu(void) {
   row(2);
   press(MENU_IN_A); // Sendspin
   assert(s_menu.page == MENU_SENDSPIN);
+  // Not running: its actions wait for it.
+  row(1);
+  press(MENU_IN_A);
+  row(2);
+  press(MENU_IN_A);
+  assert(s_menu.page == MENU_SENDSPIN && s_ss_forgets + s_ss_identities == 0);
+  row(0);
   press(MENU_IN_A);
   assert(s_sendspin);
   render_menu("menu-sendspin");
+  // Running, a server connected: that one is unpaired on the server.
+  s_ss_paired = 2;
+  s_ss_connected = true;
+  row(1);
+  render_menu("menu-sendspin-connected");
+  press(MENU_IN_A);
+  assert(s_menu.page == MENU_SENDSPIN && s_ss_forgets == 0);
+  // None connected: forget them, after the question.
+  s_ss_connected = false;
+  render_menu("menu-sendspin-running");
+  press(MENU_IN_A);
+  assert(s_menu.page == MENU_SS_FORGET);
+  render_menu("menu-sendspin-forget");
+  press(MENU_IN_B);
+  assert(s_menu.page == MENU_SENDSPIN && s_menu.cursor == 1);
+  assert(s_ss_forgets == 0);
+  press(MENU_IN_A);
+  press(MENU_IN_A);
+  assert(s_ss_forgets == 1 && s_menu.page == MENU_SENDSPIN &&
+         s_menu.cursor == 1);
+  press(MENU_IN_A); // nothing left to forget
+  assert(s_menu.page == MENU_SENDSPIN && s_ss_forgets == 1);
+  // A new identity, also after the question.
+  row(2);
+  press(MENU_IN_A);
+  assert(s_menu.page == MENU_SS_IDENTITY);
+  render_menu("menu-sendspin-identity");
+  press(MENU_IN_A);
+  assert(s_ss_identities == 1 && s_menu.page == MENU_SENDSPIN &&
+         s_menu.cursor == 2);
+  s_ss_paired = -1;
+  row(0);
   press(MENU_IN_B);
   assert(s_menu.page == MENU_STREAMING && s_menu.cursor == 2);
   render_menu("menu-streaming-restart");
@@ -685,6 +764,30 @@ int main(int argc, char **argv) {
 
   st = base(UI_READY);
   render("ready", &st);
+
+  // The Wi-Fi icon follows the signal; a change redraws the status bar only.
+  for (int bars = 1; bars <= 2; bars++) {
+    ui_state_t weaker = base(UI_READY);
+    weaker.wifi_bars = bars;
+    render(bars == 1 ? "ready-wifi-1" : "ready-wifi-2", &weaker);
+    int y0 = 0;
+    int y1 = 0;
+    assert(ui_damage(&st, &weaker, &y0, &y1) && y0 == 0 && y1 == 36);
+  }
+
+  // Bars: three from -60 dBm, two from -70, changing only 2 dB past an edge.
+  assert(ui_wifi_bars(-50, 0) == 3);
+  assert(ui_wifi_bars(-65, 0) == 2);
+  assert(ui_wifi_bars(-80, 0) == 1);
+  assert(ui_wifi_bars(-59, 2) == 2); // just past the edge: stays
+  assert(ui_wifi_bars(-58, 2) == 3);
+  assert(ui_wifi_bars(-61, 3) == 3);
+  assert(ui_wifi_bars(-63, 3) == 2);
+  assert(ui_wifi_bars(-71, 2) == 2);
+  assert(ui_wifi_bars(-73, 2) == 1);
+  assert(ui_wifi_bars(-69, 1) == 1);
+  assert(ui_wifi_bars(-68, 1) == 2);
+  assert(ui_wifi_bars(-90, 3) == 1); // a big drop goes straight down
 
   st = base(UI_READY);
   st.ethernet = true;

@@ -7,16 +7,14 @@ Music Assistant. The screen shows what is playing, with cover art.
 - Sendspin (experimental), off until switched on in the settings
 - An equaliser, the output channel, the speaker name, Wi-Fi and Bluetooth on or
   off, all in the settings menu (Menu button)
-- A web page for the same settings at the badge's IP address
 
 Buttons: joystick up/down for volume, left/right to skip, A or joystick press
 to play/pause, B to mute, Menu for the settings, Home back to the launcher.
 Hold the badge upside down and the screen and joystick turn with it.
 
-The app uses the Wi-Fi network the launcher is set up for. WPA2-Enterprise
-networks (such as the event network) are not supported: without a usable
-network the badge opens an access point, MCH2022-AirPlay, with a setup page at
-http://192.168.4.1.
+The app uses the Wi-Fi network the launcher is set up for (Settings > WiFi
+settings in the launcher). WPA2-Enterprise networks, such as the event
+network, are not supported: pick another, for example a phone's hotspot.
 
 Source, documentation and issues:
 https://github.com/johndekroon/MCH2022-Airplay-Streamer

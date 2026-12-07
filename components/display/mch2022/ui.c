@@ -115,10 +115,35 @@ typedef enum {
   ICON_PAUSE,
 } bar_icon_t;
 
-static void icon_wifi(gfx_t *g, float x, float y) {
-  gfx_arc_top(g, x + 1.0f, x + 14.0f, y + 4.2f, 9.5f, 1.5f, C_DIM);
-  gfx_arc_top(g, x + 3.5f, x + 11.5f, y + 6.9f, 5.8f, 1.5f, C_DIM);
+// Dot, small arc, large arc: as many lit as @p bars, the rest in the
+// battery's empty colour, so the icon keeps its shape.
+static void icon_wifi(gfx_t *g, float x, float y, int bars) {
+  gfx_arc_top(g, x + 1.0f, x + 14.0f, y + 4.2f, 9.5f, 1.5f,
+              bars >= 3 ? C_DIM : C_BATTERY);
+  gfx_arc_top(g, x + 3.5f, x + 11.5f, y + 6.9f, 5.8f, 1.5f,
+              bars >= 2 ? C_DIM : C_BATTERY);
   gfx_circle(g, x + 7.5f, y + 9.6f, 1.4f, C_DIM);
+}
+
+// Where two and three bars start, in dBm, and how far past that a signal
+// has to be to change the icon.
+#define WIFI_TWO_BARS_DBM   (-70)
+#define WIFI_THREE_BARS_DBM (-60)
+#define WIFI_HYSTERESIS_DB  2
+
+int ui_wifi_bars(int rssi, int bars) {
+  const int h = WIFI_HYSTERESIS_DB;
+  const int up =
+      1 + (rssi >= WIFI_TWO_BARS_DBM + h) + (rssi >= WIFI_THREE_BARS_DBM + h);
+  const int down =
+      1 + (rssi >= WIFI_TWO_BARS_DBM - h) + (rssi >= WIFI_THREE_BARS_DBM - h);
+  if (bars < up) {
+    return up;
+  }
+  if (bars > down) {
+    return down;
+  }
+  return bars;
 }
 
 static void icon_bluetooth(gfx_t *g, float x, float y) {
@@ -182,7 +207,7 @@ static void status_bar(gfx_t *g, const ui_state_t *st, bar_icon_t icon,
   }
   if (st->wifi) {
     right -= 15.0f;
-    icon_wifi(g, right, mid - 5.5f);
+    icon_wifi(g, right, mid - 5.5f, st->wifi_bars);
     right -= 10.0f;
   }
 
@@ -257,15 +282,16 @@ static void overlay(gfx_t *g, const ui_state_t *st) {
 // Screens
 // ============================================================================
 
+// The network comes from the launcher, which the app reads as it starts.
 static void draw_setup(gfx_t *g, const ui_state_t *st) {
   status_bar(g, st, ICON_NONE, "SET UP");
   text(g, UI_R30, C_WHITE, X0, 50, 32, COL_W, "Set up Wi-Fi");
-  char line[UI_TEXT_MAX + 16];
-  snprintf(line, sizeof(line), "Join %s", st->ap_ssid ? st->ap_ssid : "");
-  text(g, UI_R20, C_LILAC, X0, 86, 24, COL_W, line);
-  text(g, UI_R16, C_DIM, X0, 112, 20, COL_W, "and open 192.168.4.1,");
+  text(g, UI_R20, C_LILAC, X0, 86, 24, COL_W,
+       "Settings \xE2\x80\xBA WiFi settings"); // ›
+  text(g, UI_R16, C_DIM, X0, 112, 20, COL_W,
+       "in the badge launcher, then open");
   text(g, UI_R16, C_DIM, X0, 132, 20, COL_W,
-       "or set Wi-Fi in the badge launcher.");
+       "this app again. Not WPA2-Enterprise.");
 }
 
 static void draw_connecting(gfx_t *g, const ui_state_t *st) {
@@ -551,7 +577,7 @@ static void format_db(char *buf, size_t len, int half_db, bool decimals) {
 
 // Bass, mid and treble: a slider each from -12 to +12 dB around a centre
 // tick, and "Reset to flat" under them.
-static void draw_eq_simple(gfx_t *g, const ui_menu_t *m) {
+static void draw_eq_basic(gfx_t *g, const ui_menu_t *m) {
   const float px_per_half_db = 80.0f / 24.0f;
   for (int i = 0; i < m->eq_bands; i++) {
     const int top = 48 + i * 34;
@@ -650,16 +676,30 @@ static void draw_curve(gfx_t *g, const ui_menu_t *m, int top, int h,
   }
 }
 
-static void draw_eq_pro(gfx_t *g, const ui_menu_t *m) {
-  if (m->has_curve) {
-    draw_curve(g, m, 44, 44, 22.0f / 24.0f, C_RULE);
-  }
+// The frequency axis under a curve.
+static void curve_axis(gfx_t *g, int top) {
   static const char *const k_axis[4] = {"20 HZ", "200", "2K", "20K"};
   for (int j = 0; j < 4; j++) {
     label(g, UI_S10, C_DIM, 0.08f,
           j == 0 ? GFX_LEFT : (j == 3 ? GFX_RIGHT : GFX_CENTER),
-          j == 3 ? X1 : X0 + j * 96, 94, 12, 0, k_axis[j]);
+          j == 3 ? X1 : X0 + j * 96, top, 12, 0, k_axis[j]);
   }
+}
+
+// Off: the flat response Pro's page would show, and what it means.
+static void draw_eq_off(gfx_t *g, const ui_menu_t *m) {
+  draw_curve(g, m, 44, 44, 22.0f / 24.0f, C_RULE);
+  curve_axis(g, 94);
+  text(g, UI_R28, C_WHITE, X0, 120, 32, COL_W, m->kb_text);
+  gfx_style_t ns = style(UI_R16, C_LILAC, 0.0f);
+  gfx_text_wrap(g, &ns, X0, 156, 20, COL_W, 2, m->note);
+}
+
+static void draw_eq_pro(gfx_t *g, const ui_menu_t *m) {
+  if (m->has_curve) {
+    draw_curve(g, m, 44, 44, 22.0f / 24.0f, C_RULE);
+  }
+  curve_axis(g, 94);
   // Row 0 is the channel; the filters follow, four at a time.
   const ui_row_t *ch = &m->rows[0];
   const bool ch_sel = m->cursor == 0;
@@ -737,21 +777,31 @@ static void draw_bt_device(gfx_t *g, const ui_menu_t *m) {
 }
 
 // Are you sure: the question, what it means, and the two keys.
-static void draw_bt_forget(gfx_t *g, const ui_menu_t *m) {
+static void draw_confirm(gfx_t *g, const ui_menu_t *m) {
   text(g, UI_R28, C_WHITE, X0, 52, 32, COL_W, m->kb_text);
   text(g, UI_R16, C_LILAC, X0, 90, 20, COL_W, m->note);
-  key_hint(g, 150, "A", "FORGET", C_YELLOW);
+  key_hint(g, 150, "A", m->kb_label, C_YELLOW);
   key_hint(g, 178, "B", "CANCEL", C_DIM);
 }
 
+// On/off, the PIN and the server side by side, then the two actions.
+#define SS_COL2 (X0 + 150)
+
 static void draw_sendspin(gfx_t *g, const ui_menu_t *m) {
   list_row(g, &m->rows[0], ROW_TOP, m->cursor == 0);
-  gfx_rect(g, X0, 76, COL_W, 1, C_RULE);
-  label(g, UI_S11, C_DIM, 0.16f, GFX_LEFT, X0, 88, 12, 0, "PAIRING PIN");
-  label(g, UI_R24, C_YELLOW, 0.06f, GFX_LEFT, X0, 102, 26, COL_W, m->kb_text);
-  label(g, UI_S11, C_DIM, 0.16f, GFX_LEFT, X0, 136, 12, 0, "SERVER");
-  text(g, UI_R18, C_LILAC, X0, 150, 20, COL_W, m->kb_label);
-  text(g, UI_R13, C_DIM, X0, 180, 16, COL_W, m->note);
+  gfx_rect(g, X0, ROW_TOP + 26, COL_W, 1, C_RULE);
+  label(g, UI_S11, C_DIM, 0.16f, GFX_LEFT, X0, 86, 12, 0, "PAIRING PIN");
+  label(g, UI_R24, C_YELLOW, 0.06f, GFX_LEFT, X0, 100, 26, SS_COL2 - X0 - 8,
+        m->kb_text);
+  label(g, UI_S11, C_DIM, 0.16f, GFX_LEFT, SS_COL2, 86, 12, 0, "SERVER");
+  text(g, UI_R18, C_LILAC, SS_COL2, 103, 20, X1 - SS_COL2, m->kb_label);
+  int top = 136;
+  for (int i = 1; i < m->row_count; i++) {
+    gfx_rect(g, X0, top - 6, COL_W, 1, C_RULE);
+    list_row(g, &m->rows[i], top, m->cursor == i);
+    top += ROW_STEP;
+  }
+  text(g, UI_R13, C_DIM, X0, top - 2, 16, COL_W, m->note);
 }
 
 static void draw_menu(gfx_t *g, const ui_state_t *st) {
@@ -767,8 +817,11 @@ static void draw_menu(gfx_t *g, const ui_state_t *st) {
   case UI_PAGE_KEYBOARD:
     draw_menu_keyboard(g, m);
     break;
-  case UI_PAGE_EQ_SIMPLE:
-    draw_eq_simple(g, m);
+  case UI_PAGE_EQ_OFF:
+    draw_eq_off(g, m);
+    break;
+  case UI_PAGE_EQ_BASIC:
+    draw_eq_basic(g, m);
     break;
   case UI_PAGE_EQ_ADVANCED:
     draw_eq_advanced(g, m);
@@ -788,8 +841,8 @@ static void draw_menu(gfx_t *g, const ui_state_t *st) {
   case UI_PAGE_BT_DEVICE:
     draw_bt_device(g, m);
     break;
-  case UI_PAGE_BT_FORGET:
-    draw_bt_forget(g, m);
+  case UI_PAGE_CONFIRM:
+    draw_confirm(g, m);
     break;
   default:
     break;
@@ -818,11 +871,12 @@ bool ui_damage(const ui_state_t *before, const ui_state_t *now, int *y0,
     DAMAGE(100, 106); // the connecting bar
     a.tick = b->tick;
   }
-  if (a.wifi != b->wifi || a.bluetooth != b->bluetooth ||
-      a.has_battery != b->has_battery ||
+  if (a.wifi != b->wifi || a.wifi_bars != b->wifi_bars ||
+      a.bluetooth != b->bluetooth || a.has_battery != b->has_battery ||
       a.battery_percent != b->battery_percent || a.charging != b->charging) {
     DAMAGE(0, 36); // status bar
     a.wifi = b->wifi;
+    a.wifi_bars = b->wifi_bars;
     a.bluetooth = b->bluetooth;
     a.has_battery = b->has_battery;
     a.battery_percent = b->battery_percent;

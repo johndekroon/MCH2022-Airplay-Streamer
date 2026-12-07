@@ -148,6 +148,19 @@ static void bt_open_list(menu_t *m, int cursor) {
   bt_scroll(m);
 }
 
+// The Sendspin page's actions: forgetting needs servers to forget and none
+// connected (a connected one is unpaired on the server, which clears both
+// ends); either needs Sendspin running.
+static bool ss_can_forget(const menu_env_t *env) {
+  bool connected = false;
+  return env->sendspin_paired(&connected) > 0 && !connected;
+}
+
+static bool ss_running(const menu_env_t *env) {
+  bool connected = false;
+  return env->sendspin_paired(&connected) >= 0;
+}
+
 static int row_count(const menu_t *m, const menu_env_t *env) {
   switch (m->page) {
   case MENU_ROOT:
@@ -163,7 +176,7 @@ static int row_count(const menu_t *m, const menu_env_t *env) {
     return streaming_rows(env, rows);
   }
   case MENU_SENDSPIN:
-    return 1;
+    return 3; // on/off, forget servers, new identity
   case MENU_AIRPLAY:
     return 2;
   case MENU_BLUETOOTH: {
@@ -485,7 +498,8 @@ static void update_curve(menu_t *m, const menu_env_t *env) {
 static menu_page_t eq_page(int mode) {
   return mode == EQ_MODE_ADVANCED ? MENU_EQ_ADVANCED
          : mode == EQ_MODE_PRO    ? MENU_EQ_PRO
-                                  : MENU_EQ_SIMPLE;
+         : mode == EQ_MODE_BASIC  ? MENU_EQ_BASIC
+                                  : MENU_EQ_OFF;
 }
 
 static void eq_open(menu_t *m, const menu_env_t *env, int mode) {
@@ -507,26 +521,31 @@ static void eq_input(menu_t *m, menu_input_t in, int repeat,
   const int mode = env->eq_mode();
   const float half_db = 0.5f * (float)accel(repeat);
   if (in == MENU_IN_SELECT && m->page != MENU_EQ_FILTER) {
-    const int next = (mode + 1) % 3;
+    const int next = eq_mode_next(mode);
     env->eq_set_mode(next);
     eq_open(m, env, next);
     return;
   }
   switch (m->page) {
-  case MENU_EQ_SIMPLE:
+  case MENU_EQ_OFF:
+    if (in == MENU_IN_B) {
+      eq_leave(m, env);
+    }
+    break;
+  case MENU_EQ_BASIC:
     if (in == MENU_IN_UP && m->cursor > 0) {
       m->cursor--;
-    } else if (in == MENU_IN_DOWN && m->cursor < EQ_SIMPLE_BANDS) {
+    } else if (in == MENU_IN_DOWN && m->cursor < EQ_BASIC_BANDS) {
       m->cursor++;
     } else if ((in == MENU_IN_LEFT || in == MENU_IN_RIGHT) &&
-               m->cursor < EQ_SIMPLE_BANDS) {
-      const float db = env->eq_gain(EQ_MODE_SIMPLE, m->cursor) +
+               m->cursor < EQ_BASIC_BANDS) {
+      const float db = env->eq_gain(EQ_MODE_BASIC, m->cursor) +
                        (in == MENU_IN_RIGHT ? half_db : -half_db);
-      env->eq_set_gain(EQ_MODE_SIMPLE, m->cursor,
+      env->eq_set_gain(EQ_MODE_BASIC, m->cursor,
                        clampf(db, -EQ_GAIN_MAX_DB, EQ_GAIN_MAX_DB));
-    } else if (in == MENU_IN_A && m->cursor == EQ_SIMPLE_BANDS) {
-      for (int i = 0; i < EQ_SIMPLE_BANDS; i++) {
-        env->eq_set_gain(EQ_MODE_SIMPLE, i, 0.0f);
+    } else if (in == MENU_IN_A && m->cursor == EQ_BASIC_BANDS) {
+      for (int i = 0; i < EQ_BASIC_BANDS; i++) {
+        env->eq_set_gain(EQ_MODE_BASIC, i, 0.0f);
       }
     } else if (in == MENU_IN_B) {
       eq_leave(m, env);
@@ -602,8 +621,9 @@ static void eq_input(menu_t *m, menu_input_t in, int repeat,
 }
 
 static bool on_eq_page(const menu_t *m) {
-  return m->page == MENU_EQ_SIMPLE || m->page == MENU_EQ_ADVANCED ||
-         m->page == MENU_EQ_PRO || m->page == MENU_EQ_FILTER;
+  return m->page == MENU_EQ_OFF || m->page == MENU_EQ_BASIC ||
+         m->page == MENU_EQ_ADVANCED || m->page == MENU_EQ_PRO ||
+         m->page == MENU_EQ_FILTER;
 }
 
 void menu_close(menu_t *m, const menu_env_t *env) {
@@ -681,7 +701,21 @@ static void choose(menu_t *m, const menu_env_t *env) {
     break;
   }
   case MENU_SENDSPIN:
-    env->set_sendspin_enabled(!env->sendspin_enabled());
+    if (m->cursor == 0) {
+      env->set_sendspin_enabled(!env->sendspin_enabled());
+    } else if (m->cursor == 1 && ss_can_forget(env)) {
+      go(m, MENU_SS_FORGET, 0);
+    } else if (m->cursor == 2 && ss_running(env)) {
+      go(m, MENU_SS_IDENTITY, 0);
+    }
+    break;
+  case MENU_SS_FORGET:
+    env->sendspin_forget();
+    go(m, MENU_SENDSPIN, 1);
+    break;
+  case MENU_SS_IDENTITY:
+    env->sendspin_new_identity();
+    go(m, MENU_SENDSPIN, 2);
     break;
   case MENU_AIRPLAY:
     env->set_airplay_v1(m->cursor == 1);
@@ -756,6 +790,12 @@ static void back(menu_t *m, const menu_env_t *env) {
     break;
   case MENU_SENDSPIN:
     go(m, MENU_STREAMING, streaming_index(env, ST_SENDSPIN));
+    break;
+  case MENU_SS_FORGET:
+    go(m, MENU_SENDSPIN, 1);
+    break;
+  case MENU_SS_IDENTITY:
+    go(m, MENU_SENDSPIN, 2);
     break;
   case MENU_BLUETOOTH:
     go(m, MENU_STREAMING, streaming_index(env, ST_BLUETOOTH));
@@ -876,8 +916,9 @@ void menu_view(const menu_t *m, const menu_env_t *env, ui_menu_t *v) {
     break;
   case MENU_AUDIO: {
     snprintf(v->title, sizeof(v->title), "SETTINGS" SEP "AUDIO");
-    // No summary: one band's setting would suggest it is all there is.
-    add_row(v, UI_ROW_LINK, "Equaliser", NULL);
+    // The mode that plays; one band's setting would suggest it is all there
+    // is.
+    add_row(v, UI_ROW_LINK, "Equaliser", eq_mode_name(env->eq_mode()));
     add_row(v, UI_ROW_LINK, "Output channel",
             k_channels[env->get_channel() & 3]);
     set_hints(v, "A" DOT "OPEN", "B" DOT "BACK", NULL, NULL);
@@ -1002,8 +1043,9 @@ void menu_view(const menu_t *m, const menu_env_t *env, ui_menu_t *v) {
   }
   case MENU_BT_FORGET:
     snprintf(v->title, sizeof(v->title), "BLUETOOTH" SEP "DEVICE");
-    v->kind = UI_PAGE_BT_FORGET;
+    v->kind = UI_PAGE_CONFIRM;
     snprintf(v->kb_text, sizeof(v->kb_text), "Forget %s?", m->bt_name);
+    snprintf(v->kb_label, sizeof(v->kb_label), "FORGET");
     snprintf(v->note, sizeof(v->note), "It has to pair again to play here.");
     v->cursor = -1;
     break;
@@ -1011,13 +1053,40 @@ void menu_view(const menu_t *m, const menu_env_t *env, ui_menu_t *v) {
     snprintf(v->title, sizeof(v->title), "STREAMING" SEP "SENDSPIN");
     add_row(v, UI_ROW_TOGGLE, "Sendspin",
             env->sendspin_enabled() ? "On" : "Off");
+    add_row(v, UI_ROW_TOGGLE, "Forget paired servers", NULL)->dimmed =
+        !ss_can_forget(env);
+    add_row(v, UI_ROW_TOGGLE, "New identity", NULL)->dimmed = !ss_running(env);
     v->kind = UI_PAGE_SENDSPIN;
     env->sendspin_info(v->kb_text, sizeof(v->kb_text), v->kb_label,
                        sizeof(v->kb_label));
-    snprintf(v->note, sizeof(v->note), "On/off takes effect after a restart.");
+    bool connected = false;
+    const bool running = env->sendspin_paired(&connected) >= 0;
+    snprintf(v->note, sizeof(v->note), "%s",
+             m->cursor == 0 || !running ? "On/off takes effect after a restart."
+             : m->cursor == 1 && connected
+                 ? "Unpair a connected server on the server."
+             : m->cursor == 1
+                 ? "Unpair on the server too, if it is still there."
+                 : "Servers see a new speaker; pair it again.");
     set_hints(v, "A" DOT "CHANGE", "B" DOT "BACK", NULL, NULL);
     break;
   }
+  case MENU_SS_FORGET:
+    snprintf(v->title, sizeof(v->title), "STREAMING" SEP "SENDSPIN");
+    v->kind = UI_PAGE_CONFIRM;
+    snprintf(v->kb_text, sizeof(v->kb_text), "Forget all servers?");
+    snprintf(v->kb_label, sizeof(v->kb_label), "FORGET");
+    snprintf(v->note, sizeof(v->note), "Each has to pair again to play here.");
+    v->cursor = -1;
+    break;
+  case MENU_SS_IDENTITY:
+    snprintf(v->title, sizeof(v->title), "STREAMING" SEP "SENDSPIN");
+    v->kind = UI_PAGE_CONFIRM;
+    snprintf(v->kb_text, sizeof(v->kb_text), "A new identity?");
+    snprintf(v->kb_label, sizeof(v->kb_label), "NEW IDENTITY");
+    snprintf(v->note, sizeof(v->note), "Pairings go; a restart announces it.");
+    v->cursor = -1;
+    break;
   case MENU_AIRPLAY: {
     snprintf(v->title, sizeof(v->title), "STREAMING" SEP "AIRPLAY");
     const bool v1 = env->get_airplay_v1();
@@ -1037,14 +1106,24 @@ void menu_view(const menu_t *m, const menu_env_t *env, ui_menu_t *v) {
     set_hints(v, "A" DOT "TYPE", "B" DOT "DELETE", "SELECT" DOT SHIFT,
               "START" DOT "SAVE");
     break;
-  case MENU_EQ_SIMPLE:
-    v->kind = UI_PAGE_EQ_SIMPLE;
-    snprintf(v->title, sizeof(v->title), "AUDIO" SEP "EQUALISER");
-    v->eq_bands = EQ_SIMPLE_BANDS;
-    for (int i = 0; i < EQ_SIMPLE_BANDS; i++) {
-      add_row(v, UI_ROW_ADJUST, eq_simple_names[i], NULL);
-      v->eq_half_db[i] =
-          (int8_t)lroundf(env->eq_gain(EQ_MODE_SIMPLE, i) * 2.0f);
+  case MENU_EQ_OFF:
+    v->kind = UI_PAGE_EQ_OFF;
+    snprintf(v->title, sizeof(v->title), "EQ" SEP "OFF");
+    v->cursor = -1;
+    v->has_curve = true; // flat: memset by menu_view
+    snprintf(v->kb_text, sizeof(v->kb_text), "Equaliser off");
+    snprintf(v->note, sizeof(v->note),
+             "The audio plays as it is. Select steps to Basic, Advanced "
+             "and Pro.");
+    set_hints(v, "B" DOT "BACK", "SELECT" DOT "BASIC", NULL, NULL);
+    break;
+  case MENU_EQ_BASIC:
+    v->kind = UI_PAGE_EQ_BASIC;
+    snprintf(v->title, sizeof(v->title), "EQ" SEP "BASIC");
+    v->eq_bands = EQ_BASIC_BANDS;
+    for (int i = 0; i < EQ_BASIC_BANDS; i++) {
+      add_row(v, UI_ROW_ADJUST, eq_basic_names[i], NULL);
+      v->eq_half_db[i] = (int8_t)lroundf(env->eq_gain(EQ_MODE_BASIC, i) * 2.0f);
     }
     set_hints(v, "\xE2\x97\x82\xE2\x96\xB8" DOT "ADJUST", "B" DOT "BACK",
               "SELECT" DOT "ADVANCED", NULL);
@@ -1086,7 +1165,7 @@ void menu_view(const menu_t *m, const menu_env_t *env, ui_menu_t *v) {
       row->dimmed = bq.type == BQ_BYPASS;
     }
     v->cursor = (int8_t)(m->cursor == 0 ? 0 : m->cursor - m->list_first);
-    set_hints(v, "A" DOT "EDIT", "B" DOT "BACK", "SELECT" DOT "SIMPLE", NULL);
+    set_hints(v, "A" DOT "EDIT", "B" DOT "BACK", "SELECT" DOT "OFF", NULL);
     break;
   }
   case MENU_EQ_FILTER: {

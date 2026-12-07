@@ -15,7 +15,6 @@ CONFIG_SPI_FLASH_DANGEROUS_WRITE_ALLOWED=y
 
 # Logs on UART0, which the RP2040 bridges to the first USB serial port.
 CONFIG_DEFAULT_DEVICE_NAME="MCH2022 badge"
-CONFIG_DEFAULT_AP_SSID="MCH2022-AirPlay"
 
 # Sendspin is built in but off until switched on in Settings › Streaming:
 # its timeline and decoders only take memory once it runs.

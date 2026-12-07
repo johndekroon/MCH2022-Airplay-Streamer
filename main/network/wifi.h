@@ -8,11 +8,10 @@
 #include <stdbool.h>
 
 /**
- * Initialize WiFi in both AP and STA modes
- * @param ap_ssid AP SSID (if NULL, uses default)
- * @param ap_password AP password (if NULL, uses default or open)
+ * Start Wi-Fi as a station on the network in the settings (the launcher's,
+ * imported at startup). Without one it does nothing.
  */
-void wifi_init_apsta(const char *ap_ssid, const char *ap_password);
+void wifi_init_sta(void);
 
 /**
  * Block until WiFi is connected and has an IP address
@@ -38,14 +37,6 @@ bool wifi_is_connected(void);
  * @return ESP_OK on success
  */
 esp_err_t wifi_get_ip_str(char *ip_str, size_t len);
-
-/**
- * Scan for available WiFi networks
- * @param ap_list Output array of AP info (caller must free)
- * @param ap_count Output: number of APs found
- * @return ESP_OK on success
- */
-esp_err_t wifi_scan(wifi_ap_record_t **ap_list, uint16_t *ap_count);
 
 /**
  * Disconnect and stop WiFi

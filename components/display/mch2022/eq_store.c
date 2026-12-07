@@ -26,7 +26,7 @@ typedef struct {
 static struct {
   int mode;    // eq_mode_t
   int channel; // Pro: 0 both, 1 left, 2 right
-  float simple[EQ_SIMPLE_BANDS];
+  float basic[EQ_BASIC_BANDS];
   float advanced[EQ_ADVANCED_BANDS];
   bq_t pro[2][EQ_SLOTS];
   bool dirty;
@@ -50,8 +50,8 @@ static void unpack(const packed_bq_t *p, bq_t *bq) {
   bq->q = p->q;
 }
 
-// Play the current mode: Simple and Advanced on both channels alike, Pro
-// ganged unless a channel of its own is being tuned.
+// Play the current mode: Off flat, Basic and Advanced on both channels
+// alike, Pro ganged unless a channel of its own is being tuned.
 static void apply(void) {
   bq_t chain[EQ_SLOTS];
   esp_err_t err = ESP_OK;
@@ -64,8 +64,12 @@ static void apply(void) {
   } else {
     if (s.mode == EQ_MODE_ADVANCED) {
       eq_build_advanced(s.advanced, chain);
+    } else if (s.mode == EQ_MODE_BASIC) {
+      eq_build_basic(s.basic, chain);
     } else {
-      eq_build_simple(s.simple, chain);
+      for (int i = 0; i < EQ_SLOTS; i++) {
+        bq_init_bypass(&chain[i]);
+      }
     }
     audio_eq_set_ganged(true);
     err = audio_eq_set_chain(0, chain);
@@ -76,6 +80,7 @@ static void apply(void) {
 }
 
 void eq_store_init(void) {
+  s.mode = EQ_MODE_OFF;
   for (int c = 0; c < 2; c++) {
     for (int i = 0; i < EQ_SLOTS; i++) {
       bq_init_bypass(&s.pro[c][i]);
@@ -86,14 +91,14 @@ void eq_store_init(void) {
     return; // nothing saved: flat
   }
   uint8_t u8;
-  if (nvs_get_u8(h, "mode", &u8) == ESP_OK && u8 <= EQ_MODE_PRO) {
+  if (nvs_get_u8(h, "mode", &u8) == ESP_OK && u8 < EQ_MODE_COUNT) {
     s.mode = u8;
   }
   if (nvs_get_u8(h, "channel", &u8) == ESP_OK && u8 <= 2) {
     s.channel = u8;
   }
-  size_t len = sizeof(s.simple);
-  nvs_get_blob(h, "simple", s.simple, &len);
+  size_t len = sizeof(s.basic);
+  nvs_get_blob(h, "simple", s.basic, &len); // Basic was called Simple
   len = sizeof(s.advanced);
   nvs_get_blob(h, "advanced", s.advanced, &len);
   packed_bq_t packed[2][EQ_SLOTS];
@@ -107,10 +112,7 @@ void eq_store_init(void) {
   }
   nvs_close(h);
   apply();
-  ESP_LOGI(TAG, "Equaliser: %s",
-           s.mode == EQ_MODE_PRO        ? "Pro"
-           : s.mode == EQ_MODE_ADVANCED ? "Advanced"
-                                        : "Simple");
+  ESP_LOGI(TAG, "Equaliser: %s", eq_mode_name(s.mode));
 }
 
 int eq_store_mode(void) {
@@ -124,11 +126,11 @@ void eq_store_set_mode(int mode) {
 }
 
 float eq_store_gain(int mode, int band) {
-  return mode == EQ_MODE_SIMPLE ? s.simple[band] : s.advanced[band];
+  return mode == EQ_MODE_BASIC ? s.basic[band] : s.advanced[band];
 }
 
 void eq_store_set_gain(int mode, int band, float db) {
-  (mode == EQ_MODE_SIMPLE ? s.simple : s.advanced)[band] = db;
+  (mode == EQ_MODE_BASIC ? s.basic : s.advanced)[band] = db;
   s.dirty = true;
   apply();
 }
@@ -175,7 +177,7 @@ void eq_store_save(void) {
   }
   nvs_set_u8(h, "mode", (uint8_t)s.mode);
   nvs_set_u8(h, "channel", (uint8_t)s.channel);
-  nvs_set_blob(h, "simple", s.simple, sizeof(s.simple));
+  nvs_set_blob(h, "simple", s.basic, sizeof(s.basic));
   nvs_set_blob(h, "advanced", s.advanced, sizeof(s.advanced));
   nvs_set_blob(h, "pro", packed, sizeof(packed));
   const esp_err_t err = nvs_commit(h);

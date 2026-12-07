@@ -41,9 +41,7 @@ set( SRC_FILES
     "network/ptp_clock.c"
     "network/ntp_clock.c"
     "network/socket_utils.c"
-    "network/web_server.c"
-    "network/dns_server.c"
-    "network/log_stream.c"
+    "network/http_server.c"
     "playback_control.c"
     "playback_events.c"
     "dacp_client.c"
@@ -115,23 +113,6 @@ idf_component_register(
     INCLUDE_DIRS ${INC_DIRS}
     PRIV_REQUIRES ${DEPS}
 )
-
-# The web UI is served from the firmware itself. Generated while configuring
-# rather than as a build step: PlatformIO compiles from CMake's file list and
-# never runs custom commands. A changed page re-runs the configuration.
-idf_build_get_property(python PYTHON)
-file(GLOB www_files "${PROJECT_DIR}/data/www/*")
-set(www_gen "${PROJECT_DIR}/scripts/gen_www_embedded.py")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-             ${www_files} "${www_gen}")
-set(www_c "${CMAKE_CURRENT_BINARY_DIR}/www_embedded.c")
-execute_process(
-    COMMAND ${python} "${www_gen}" "${PROJECT_DIR}/data/www" "${www_c}"
-    RESULT_VARIABLE www_result)
-if(NOT www_result EQUAL 0)
-    message(FATAL_ERROR "Embedding the web UI failed")
-endif()
-target_sources(${COMPONENT_LIB} PRIVATE "${www_c}")
 
 # Counts what the mDNS component queues and drops (mdns_airplay_diag()): it
 # drops silently when its action queue is full. Also counts its service timer

@@ -87,8 +87,8 @@ typedef enum {
 
 static httpd_handle_t s_server = NULL;
 /* Guards every static below that outlives a single call.  Two tasks reach
- * them: the httpd task, which dispatches received frames and serves the
- * /api/sendspin endpoints, and the housekeeping task, which holds this for a
+ * them: the httpd task, which dispatches received frames, and the
+ * housekeeping task, which holds this for a
  * whole tick.  Without it a state change lands between the tick's test and
  * the action it decided on. */
 static SemaphoreHandle_t s_lock = NULL;
@@ -128,7 +128,7 @@ static bool s_reported_available = false;
 static bool s_state_dirty = false;
 
 /* Last volume and mute state sent to the server. The device's own buttons and
- * web UI move these too, so the tick compares them rather than relying on
+ * menu move these too, so the tick compares them rather than relying on
  * every local path knowing to notify us. */
 static int s_reported_volume = -1;
 static bool s_reported_muted = false;
@@ -192,8 +192,7 @@ static void sendspin_pake_reset(void);
 /* ------------------------------------------------------------------ */
 
 /* Long enough to outlast a housekeeping tick stuck on a slow socket, short
- * enough that a wedged session cannot hold the whole HTTP surface hostage --
- * the httpd task serves the web UI as well. */
+ * enough that a wedged session cannot hold the httpd task hostage. */
 #define SENDSPIN_LOCK_WAIT_MS 2000
 
 static bool sendspin_lock(void) {
@@ -273,8 +272,7 @@ static esp_err_t sendspin_load_identity(void) {
  * sending CLOSE -- a reset, a WiFi drop, a port scanner hanging up -- leaves
  * no event behind, so a remembered fd cannot be trusted on its own: the
  * number is recycled and would eventually address an unrelated request.
- * log_stream.c avoids this by never remembering one at all; Sendspin's
- * session is stateful, so it re-checks instead. */
+ * Sendspin's session is stateful, so it re-checks instead. */
 static bool sendspin_fd_is_live(int fd) {
   if (!s_server || fd < 0) {
     return false;
@@ -550,8 +548,9 @@ static void sendspin_send_hello(void) {
       cJSON_AddStringToObject(psk_method, "method", "pairing_psk");
       cJSON *locations = cJSON_AddArrayToObject(psk_method, "locations");
       if (locations) {
-        /* Both secrets are on the device's own web page, so an operator with
-         * access to it can read them; neither is printed on a label. */
+        /* The PIN is on the badge's screen and both are in its boot log, so
+         * an operator with the device can read them; neither is printed on
+         * a label. */
         cJSON_AddItemToArray(locations, cJSON_CreateString("operator"));
       }
       cJSON_AddItemToArray(methods, psk_method);
@@ -1035,8 +1034,8 @@ static const uint8_t *sendspin_select_psk(const char *json, size_t len) {
     ESP_LOGW(TAG,
              "server referenced an unknown PSK (%s, category %s) -- "
              "answering with the Sentinel, which it cannot verify; delete "
-             "this device's record on the server, or POST "
-             "/api/sendspin/reset-identity and restart",
+             "this device's record on the server, or choose New identity "
+             "in the badge's Sendspin settings and restart",
              id_str,
              cJSON_IsString(category) ? cJSON_GetStringValue(category)
                                       : "unspecified");
@@ -1650,7 +1649,7 @@ static void sendspin_handle_activate(const cJSON *payload) {
 /* Volume is a perceived-loudness percentage, and the DAC drivers already
  * expand the firmware's -30..0 dB scale onto their own taper, so map straight
  * onto that scale rather than applying the spec's amplitude curve on top of a
- * curve. This is also the scale the buttons and the web UI report, which is
+ * curve. This is also the scale the buttons and the screen report, which is
  * what keeps the three agreeing. */
 static void sendspin_handle_command(const cJSON *payload) {
   const cJSON *player = cJSON_GetObjectItemCaseSensitive(payload, "player");
@@ -1983,7 +1982,7 @@ static esp_err_t sendspin_ws_handler(httpd_req_t *req) {
   }
   if (frame.len > (size_t)CONFIG_SENDSPIN_RX_BUFFER_SIZE) {
     /* The payload cannot be consumed, and leaving it in the socket
-     * desynchronises every frame after it (see log_stream.c), so the session
+     * desynchronises every frame after it, so the session
      * has to go rather than the message. */
     ESP_LOGE(TAG, "frame of %u bytes exceeds the receive buffer",
              (unsigned)frame.len);
@@ -2199,7 +2198,7 @@ esp_err_t sendspin_init(sendspin_activity_cb_t callback) {
   ESP_LOGI(TAG, "client_id %s", s_client_id);
   /* The pairing token is a standing credential -- anyone who reads it can
    * adopt this device -- but it is only reachable by someone already on the
-   * network with access to the console or the web UI, which is the same
+   * network with access to the console, which is the same
    * "operator" trust boundary the specification assumes. */
   ESP_LOGI(TAG, "pairing token %s", sendspin_psk_token());
   ESP_LOGI(TAG, "pairing PIN %s", sendspin_psk_static_pin());

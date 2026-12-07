@@ -100,8 +100,8 @@ typedef struct {
   eq_config_t tb[3];
 } eq_model_t;
 
-/* Model, owned by whoever holds s_mutex (web server, audio tasks on a clock
- * change). A clock change stops the I2S clock and then waits on it, so no
+/* Model, owned by whoever holds s_mutex (the display's menu, audio tasks on a
+ * clock change). A clock change stops the I2S clock and then waits on it, so no
  * flash I/O happens under it: s_save_mutex orders the level writes instead. */
 static SemaphoreHandle_t s_mutex;
 static SemaphoreHandle_t s_save_mutex;

@@ -103,7 +103,6 @@ typedef struct {
 typedef struct esp_netif_obj esp_netif_t;
 esp_err_t esp_netif_init(void);
 esp_netif_t *esp_netif_create_default_wifi_sta(void);
-esp_netif_t *esp_netif_create_default_wifi_ap(void);
 esp_err_t esp_netif_set_hostname(esp_netif_t *netif, const char *hostname);
 esp_err_t esp_netif_get_ip_info(esp_netif_t *netif, esp_netif_ip_info_t *out);
 
@@ -207,11 +206,6 @@ esp_err_t esp_wifi_clear_ap_list(void);
 
 typedef enum { ESP_MAC_WIFI_STA } esp_mac_type_t;
 esp_err_t esp_read_mac(uint8_t *mac, esp_mac_type_t type);
-
-// ---- sdkconfig
-
-#define CONFIG_DEFAULT_AP_SSID     "MCH2022-AirPlay"
-#define CONFIG_DEFAULT_AP_PASSWORD ""
 
 // ---- the firmware's settings
 

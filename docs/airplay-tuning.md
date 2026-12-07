@@ -57,8 +57,7 @@ to do this:
   but its volume buttons change the badge's level only.
 
 The mode is saved in NVS, so no rebuild is needed. Pick it on the badge under
-**Settings › Streaming › AirPlay**, or on the web UI's Speaker page under **AirPlay**,
-then restart the app. The mDNS records and the RTSP listening port are both built at
+**Settings › Streaming › AirPlay**, then restart the app. The mDNS records and the RTSP listening port are both built at
 startup, so the change only takes effect on the next start.
 
 In v1 mode the receiver mirrors a classic RAOP advertisement: no `_airplay._tcp`

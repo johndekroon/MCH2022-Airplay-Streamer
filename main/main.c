@@ -5,7 +5,6 @@
 #include "audio_receiver.h"
 #include "spiram_task.h"
 #include "display.h"
-#include "dns_server.h"
 #include "ethernet.h"
 #include "hap.h"
 #include "mdns_airplay.h"
@@ -15,8 +14,7 @@
 #include "ptp_clock.h"
 #include "rtsp_server.h"
 #include "settings.h"
-#include "web_server.h"
-#include "log_stream.h"
+#include "http_server.h"
 #include "wifi.h"
 
 #ifdef CONFIG_BT_A2DP_ENABLE
@@ -31,16 +29,15 @@
 #endif
 
 #include "iot_board.h"
+#include "esp_event.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_netif.h"
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
 static const char *TAG = "main";
-
-// AP mode IP address (192.168.4.1 in network byte order)
-#define AP_IP_ADDR 0x0104A8C0
 
 static bool s_airplay_started = false;
 static bool s_airplay_infrastructure_ready = false;
@@ -126,14 +123,8 @@ static void stop_airplay_services(void) {
 static void network_monitor_task(void *pvParameters) {
   (void)pvParameters;
   bool had_network = ethernet_is_connected() || wifi_is_connected();
-  bool dns_running = !had_network;
   bool wifi_started = wifi_is_connected() || !ethernet_is_connected();
   bool had_eth = ethernet_is_connected();
-
-  // Start captive portal DNS if no network yet
-  if (dns_running) {
-    dns_server_start(AP_IP_ADDR);
-  }
 
   while (1) {
     vTaskDelay(pdMS_TO_TICKS(2000));
@@ -150,10 +141,10 @@ static void network_monitor_task(void *pvParameters) {
       wifi_up = false;
     }
 
-    // Ethernet dropped — bring up WiFi (AP + STA)
+    // Ethernet dropped — bring up WiFi
     if (!eth_up && had_eth) {
       ESP_LOGI(TAG, "Ethernet down — starting WiFi as fallback");
-      wifi_init_apsta(NULL, NULL);
+      wifi_init_sta();
       wifi_started = true;
     }
 
@@ -180,15 +171,6 @@ static void network_monitor_task(void *pvParameters) {
       // component re-enables it from the IP event. If that request was
       // dropped, the badge would stay off every sender's list.
       mdns_airplay_refresh();
-      if (dns_running) {
-        dns_server_stop();
-        dns_running = false;
-      }
-    } else {
-      if (!dns_running) {
-        dns_server_start(AP_IP_ADDR);
-        dns_running = true;
-      }
     }
 
     had_network = has_network;
@@ -353,15 +335,13 @@ void app_main(void) {
   esp_err_t ret = nvs_flash_init();
   ESP_ERROR_CHECK(ret);
   ESP_ERROR_CHECK(settings_init());
-  // Ahead of the web server, which serves the tuning, and of the first
-  // audio, which runs through it. Without it the audio passes through flat.
+  // Ahead of the display's menu, which tunes it, and of the first audio,
+  // which runs through it. Without it the audio passes through flat.
   esp_err_t eq_err = audio_eq_init();
   if (eq_err != ESP_OK) {
     ESP_LOGE(TAG, "Software EQ init failed: %s", esp_err_to_name(eq_err));
   }
-  log_stream_init();
   ESP_ERROR_CHECK(playback_control_init());
-  log_dram("log");
 
   // The RP2040 (buttons, backlight, battery) and the LCD's SPI bus
   ESP_LOGI(TAG, "Board: %s", iot_board_get_info());
@@ -374,6 +354,11 @@ void app_main(void) {
   // creating a duplicate bus on the same pins.
   display_init(iot_board_get_handle(BOARD_SPI_DISP_ID));
   log_dram("board+display");
+
+  // lwIP and the default event loop, whatever the network: the HTTP server
+  // and Sendspin use them even with Wi-Fi switched off.
+  ESP_ERROR_CHECK(esp_netif_init());
+  ESP_ERROR_CHECK(esp_event_loop_create_default());
 
   // Try ethernet first
   bool eth_available = false;
@@ -406,17 +391,10 @@ void app_main(void) {
   if (!eth_available && !settings_wifi_enabled()) {
     ESP_LOGI(TAG, "WiFi switched off in settings");
   } else if (!eth_available) {
-    wifi_init_apsta(NULL, NULL);
-
-    // Wait for initial WiFi connection if credentials exist
+    wifi_init_sta();
+    // Wait for the first connection; it keeps trying after that.
     if (settings_has_wifi_credentials()) {
-      if (!wifi_wait_connected(30000)) {
-        ESP_LOGI(TAG, "Connect to '%s' -> http://192.168.4.1",
-                 CONFIG_DEFAULT_AP_SSID);
-      }
-    } else {
-      ESP_LOGI(TAG, "Connect to '%s' -> http://192.168.4.1",
-               CONFIG_DEFAULT_AP_SSID);
+      (void)wifi_wait_connected(30000);
     }
   } else {
     ESP_LOGI(TAG, "Ethernet connected — skipping WiFi");
@@ -425,7 +403,7 @@ void app_main(void) {
 
   // Start services that work on any interface
 #ifdef CONFIG_SENDSPIN_ENABLE
-  // Before the web server: it registers the /sendspin endpoint as it starts.
+  // Before the HTTP server: it registers the /sendspin endpoint as it starts.
   if (settings_sendspin_enabled()) {
     esp_err_t sendspin_err = sendspin_init(on_sendspin_activity);
     if (sendspin_err != ESP_OK) {
@@ -439,10 +417,17 @@ void app_main(void) {
   }
   audio_receiver_set_activity_callback(on_airplay_activity);
 #endif
-  web_server_start(80);
+  // Only Sendspin's WebSocket (and the test hooks) need the HTTP server.
+#ifdef CONFIG_BOARD_TEST_HOOKS
+  http_server_start(80);
+#elif defined(CONFIG_SENDSPIN_ENABLE)
+  if (s_sendspin_running) {
+    http_server_start(80);
+  }
+#endif
   task_create_spiram(network_monitor_task, "net_mon", 4096, NULL, 5, NULL,
                      NULL);
-  log_dram("web server");
+  log_dram("http server");
 
   if (eth_available || wifi_is_connected()) {
     start_airplay_services();

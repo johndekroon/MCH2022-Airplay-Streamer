@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
- * The badge's equaliser settings: each mode's own values (Simple's three
+ * The badge's equaliser settings: each mode's own values (Basic's three
  * gains, Advanced's fifteen, Pro's sections per channel), kept in NVS and
  * played through the software EQ (audio_eq). The badge has no SPIFFS for
  * audio_eq to keep its chains in, so this is also what restores the EQ at

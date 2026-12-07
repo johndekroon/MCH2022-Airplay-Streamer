@@ -3,8 +3,9 @@
 
 /**
  * The badge's equaliser modes, as chains for the software EQ (audio_eq,
- * the same 15 sections per channel the /bq page edits):
- *  - Simple: bass shelf, mid peak, treble shelf;
+ * 15 sections per channel). One plays at a time:
+ *  - Off: flat, the audio as it is;
+ *  - Basic: bass shelf, mid peak, treble shelf;
  *  - Advanced: a 15-band graphic EQ on the ISO 2/3-octave centres;
  *  - Pro: the sections themselves.
  * Pure: no ESP-IDF, so tests/mch2022_ui builds it on the host.
@@ -16,23 +17,32 @@
 #include <stdint.h>
 
 #define EQ_SLOTS          BQ_SLOTS
-#define EQ_SIMPLE_BANDS   3
+#define EQ_BASIC_BANDS    3
 #define EQ_ADVANCED_BANDS 15
 #define EQ_GAIN_MAX_DB    12.0f
 #define EQ_CURVE_POINTS   145 ///< 20 Hz .. 20 kHz, every 2 px over 288
 #define EQ_RATE_HZ        44100.0
 
+// The values are what NVS holds, so a new mode goes at the end.
 typedef enum {
-  EQ_MODE_SIMPLE,
+  EQ_MODE_BASIC,
   EQ_MODE_ADVANCED,
   EQ_MODE_PRO,
+  EQ_MODE_OFF,
+  EQ_MODE_COUNT,
 } eq_mode_t;
 
-extern const float eq_advanced_hz[EQ_ADVANCED_BANDS];
-extern const char *const eq_simple_names[EQ_SIMPLE_BANDS];
+/** The mode after @p mode, as Select steps: Off, Basic, Advanced, Pro. */
+int eq_mode_next(int mode);
 
-/** The chain for Simple's bass, mid and treble gains (dB). */
-void eq_build_simple(const float db[EQ_SIMPLE_BANDS], bq_t chain[EQ_SLOTS]);
+/** "Off", "Basic", "Advanced", "Pro". */
+const char *eq_mode_name(int mode);
+
+extern const float eq_advanced_hz[EQ_ADVANCED_BANDS];
+extern const char *const eq_basic_names[EQ_BASIC_BANDS];
+
+/** The chain for Basic's bass, mid and treble gains (dB). */
+void eq_build_basic(const float db[EQ_BASIC_BANDS], bq_t chain[EQ_SLOTS]);
 
 /** The chain for Advanced's 15 band gains (dB). */
 void eq_build_advanced(const float db[EQ_ADVANCED_BANDS], bq_t chain[EQ_SLOTS]);

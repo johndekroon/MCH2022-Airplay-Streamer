@@ -4,8 +4,8 @@
 #pragma once
 
 /**
- * Software parametric EQ: the MS4344 has no DSP. Backs the /bq page and the
- * badge's Equaliser menu: two channels of BQ_SLOTS sections, designed by
+ * Software parametric EQ: the MS4344 has no DSP. Backs the badge's Equaliser
+ * menu: two channels of BQ_SLOTS sections, designed by
  * biquad.c, plus a level trim and mute per output. Edits apply live; the
  * chains persist on audio_eq_commit(), while trims and mutes persist as soon
  * as they change.

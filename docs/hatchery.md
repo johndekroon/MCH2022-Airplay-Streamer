@@ -51,5 +51,5 @@ Uploads go through the website; there is no upload API.
   Pushing a test build over it with `app_push.py` and another version number makes the
   launcher warn on each start until it is installed from the Hatchery again.
 
-The app's own version, shown on the About page and the web UI, comes from `version.txt`
+The app's own version, shown on the About page, comes from `version.txt`
 and the commit it was built from; it is independent of the Hatchery revision.

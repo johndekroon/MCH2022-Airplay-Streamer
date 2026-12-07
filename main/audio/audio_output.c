@@ -365,7 +365,7 @@ esp_err_t audio_output_init(void) {
   chan_cfg.dma_frame_num = I2S_DMA_FRAME_NUM;
   // Zero each DMA descriptor after it is sent.  Without this, a writer
   // stall longer than the DMA ring (~46 ms — e.g. an NVS/flash write
-  // disabling the cache, or a CPU burst from the web server) makes the
+  // disabling the cache, or a CPU burst from another task) makes the
   // hardware REPLAY the stale ring contents in a loop: a loud stutter, then
   // a second discontinuity on recovery.  With auto_clear an underrun
   // degrades to plain silence.

@@ -20,7 +20,7 @@
 #define UI_COVER    120 ///< cover art is UI_COVER x UI_COVER RGB565
 
 typedef enum {
-  UI_SETUP,      ///< no network configured: join our access point
+  UI_SETUP,      ///< no network configured: set one in the launcher
   UI_CONNECTING, ///< trying the configured network
   UI_READY,      ///< connected, nothing playing
   UI_PAIRING,    ///< a phone waits for the user to confirm pairing
@@ -57,14 +57,16 @@ typedef enum {
   UI_PAGE_LIST,        ///< rows of settings
   UI_PAGE_INFO,        ///< About
   UI_PAGE_KEYBOARD,    ///< the speaker name
-  UI_PAGE_EQ_SIMPLE,   ///< bass, mid, treble sliders and "Reset to flat"
+  UI_PAGE_EQ_OFF,      ///< a flat curve, kb_text over the note
+  UI_PAGE_EQ_BASIC,    ///< bass, mid, treble sliders and "Reset to flat"
   UI_PAGE_EQ_ADVANCED, ///< 15 vertical bands
   UI_PAGE_EQ_PRO,      ///< response curve, channel, the filter list
   UI_PAGE_EQ_FILTER,   ///< one filter's curve and settings
-  UI_PAGE_SENDSPIN,    ///< on/off, pairing PIN (kb_text), server (kb_label)
+  UI_PAGE_SENDSPIN,    ///< on/off, PIN (kb_text), server (kb_label), actions
   UI_PAGE_BLUETOOTH,   ///< on/off, visible, then "PAIRED DEVICES" (rows 2-)
   UI_PAGE_BT_DEVICE,   ///< name (kb_text), state (kb_label), two actions
-  UI_PAGE_BT_FORGET,   ///< the question (kb_text), A forgets, B cancels
+  UI_PAGE_CONFIRM,     ///< the question (kb_text), what it means (note), A
+                       ///< does it (kb_label names it), B cancels
 } ui_page_kind_t;
 
 #define UI_EQ_BANDS 15
@@ -96,14 +98,14 @@ typedef struct {
   ui_mode_t mode;
   // Status bar
   bool wifi;      ///< connected over Wi-Fi
+  int wifi_bars;  ///< its signal, 1 to 3 (ui_wifi_bars())
   bool bluetooth; ///< the firmware takes Bluetooth audio
   bool has_battery;
   int battery_percent;
   bool charging;
   // Network
   char device_name[65];
-  const char *ap_ssid; ///< our setup access point
-  char ssid[33];       ///< the configured network
+  char ssid[33]; ///< the configured network
   char ip[16];
   bool ethernet;
   bool wifi_off; ///< switched off in the menu: Bluetooth only
@@ -132,6 +134,13 @@ typedef struct {
 
 /** Draw the screen for @p st into @p g (UI_W x UI_H), within its clip. */
 void ui_draw(gfx_t *g, const ui_state_t *st);
+
+/**
+ * The Wi-Fi icon's bars, 1 to 3, for a signal of @p rssi dBm. @p bars is
+ * what the icon shows now (0 at first): it only changes once the signal is
+ * clearly past an edge, so one that hovers there does not flicker.
+ */
+int ui_wifi_bars(int rssi, int bars);
 
 /**
  * The rows [y0, y1) that differ between the screens for @p before and

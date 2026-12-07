@@ -6,25 +6,7 @@ menu "MCH2022 AirPlay receiver"
         default "ESP32 AirPlay"
         help
             Name the receiver shows up as on AirPlay until one is set in the
-            web UI.
-
-    config DEFAULT_AP_SSID
-        string "Access Point SSID"
-        default "ESP32-AirPlay-Setup"
-        help
-            SSID (network name) the ESP32 will broadcast.
-
-    config DEFAULT_AP_PASSWORD
-        string "Access Point Password"
-        default ""
-        help
-            Password used for the Access Point. Leave empty for an open AP. Otherwise 8-63 characters, or exactly 64 hex digits (WPA2); anything else is logged and the AP starts open.
-
-    config DEFAULT_AP_CHANNEL
-        int "Access Point WiFi Channel"
-        default 1
-        help
-            Be careful you might not see the access point if you use a channel not allowed in your country.
+            badge's settings menu.
 
     config WIFI_IDLE_POWER_SAVE
         bool "Modem sleep while nothing plays"
@@ -37,15 +19,6 @@ menu "MCH2022 AirPlay receiver"
             before, since the access point holds multicast for the next
             beacon.
     endmenu
-
-    # Not user-visible: the log viewer's WebSocket turns other sites away
-    # before its handshake, which needs this hook. A select, unlike a line in
-    # sdkconfig.defaults, also reaches an existing sdkconfig.
-    config WEB_WS_ORIGIN_CHECK
-        bool
-        default y
-        depends on HTTPD_WS_SUPPORT
-        select HTTPD_WS_PRE_HANDSHAKE_CB_SUPPORT
 
     menu "Audio Output"
     choice OUTPUT_SAMPLE_RATE
@@ -203,8 +176,8 @@ menu "MCH2022 AirPlay receiver"
             select HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT
             help
                 Build the Sendspin "player@v1" client, which presents the
-                device to a Sendspin server on the web server's WebSocket
-                endpoint and advertises _sendspin._tcp.
+                device to a Sendspin server on a WebSocket endpoint on
+                port 80 and advertises _sendspin._tcp.
 
                 This only decides whether the code is present. It stays
                 switched off until it is turned on per device from the web
@@ -231,7 +204,7 @@ menu "MCH2022 AirPlay receiver"
                 realtime. That starves the task decoding it and the audio
                 breaks up. FLAC already halves the bandwidth there.
 
-                Costs 8 KB more stack on the web server task, because
+                Costs 8 KB more stack on the HTTP server task, because
                 libopus keeps its CELT scratch on the stack.
 
         config SENDSPIN_TIMELINE_BLOCKS

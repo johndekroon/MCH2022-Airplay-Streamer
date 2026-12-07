@@ -194,19 +194,17 @@ main/
 ├── hap/                    # HomeKit pairing: SRP, Ed25519
 ├── plist/                  # Apple property list parsing
 ├── sendspin/               # Sendspin player: WebSocket, Noise, pairing, clock, player
-├── network/                # Wi-Fi, Ethernet (emulator), mDNS, PTP, NTP, web server, DNS, logs
+├── network/                # Wi-Fi, Ethernet (emulator), mDNS, PTP, NTP, HTTP server for Sendspin
 ├── dacp_client.c           # DACP remote commands (AirPlay 1)
 ├── playback_control.c      # Buttons and menu → the active source; volume and mute
 ├── playback_events.c       # Per-source playback state, fanned out as an aggregate
 └── bt_coex.c               # Suspends Bluetooth while AirPlay or Sendspin plays
 
 components/
-├── boards/                 # mch2022/: RP2040 buttons, backlight, battery, launcher Wi-Fi import, exit to launcher
+├── boards/                 # mch2022/: RP2040 buttons, backlight, battery, BNO055 orientation, launcher Wi-Fi import, exit to launcher
 ├── display/                # display_ili9341.c; mch2022/: gfx.c, ui.c (screens), menu.c, eq*.c, cover.c, fonts/
 ├── biquad/                 # Biquad filter designs for the software EQ
 └── audio-resampler/        # Sinc resampler
-
-data/www/                   # Web UI, built into the firmware by scripts/gen_www_embedded.py
 ```
 
 ## Testing

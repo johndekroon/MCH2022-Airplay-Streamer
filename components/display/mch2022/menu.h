@@ -10,7 +10,7 @@
  * Menu opens Settings; the joystick moves (up/down) and adjusts
  * (left/right), A opens or chooses, B goes back a level, Menu closes,
  * Select opens About. On the keyboard A types, B deletes, Select is shift
- * and Start saves. In the equaliser Select steps Simple, Advanced, Pro.
+ * and Start saves. In the equaliser Select steps Off, Basic, Advanced, Pro.
  */
 #pragma once
 
@@ -73,6 +73,14 @@ typedef struct {
   void (*set_sendspin_enabled)(bool on);
   void (*sendspin_info)(char *pin, size_t pin_len, char *server,
                         size_t server_len);
+  /** How many servers it is paired with, and whether one is connected; -1
+   *  while it does not run this start (off, or switched on but not yet
+   *  restarted), when neither action below can work. */
+  int (*sendspin_paired)(bool *connected);
+  void (*sendspin_forget)(void); ///< forget every paired server
+  /** A new identity, so servers see a speaker they have never paired with;
+   *  servers find it under that identity after a restart. */
+  void (*sendspin_new_identity)(void);
   bool (*restart_pending)(void); ///< a change waits for a restart
   void (*restart)(void);
   /** About: up to UI_MENU_ROWS label/value pairs. */
@@ -80,7 +88,7 @@ typedef struct {
   // Equaliser (eq.h); the firmware turns these into audio_eq chains.
   int (*eq_mode)(void); ///< eq_mode_t
   void (*eq_set_mode)(int mode);
-  float (*eq_gain)(int mode, int band); ///< Simple and Advanced, dB
+  float (*eq_gain)(int mode, int band); ///< Basic and Advanced, dB
   void (*eq_set_gain)(int mode, int band, float db);
   int (*eq_channel)(void); ///< Pro: 0 both, 1 left, 2 right
   void (*eq_set_channel)(int channel);
@@ -97,12 +105,15 @@ typedef enum {
   MENU_STREAMING,
   MENU_AIRPLAY,
   MENU_SENDSPIN,
+  MENU_SS_FORGET,   ///< forget the paired servers? A forgets, B cancels
+  MENU_SS_IDENTITY, ///< a new identity? A makes one, B cancels
   MENU_BLUETOOTH,
   MENU_BT_DEVICE,
   MENU_BT_FORGET,
   MENU_NAME,
   MENU_ABOUT,
-  MENU_EQ_SIMPLE,
+  MENU_EQ_OFF,
+  MENU_EQ_BASIC,
   MENU_EQ_ADVANCED,
   MENU_EQ_PRO,
   MENU_EQ_FILTER,

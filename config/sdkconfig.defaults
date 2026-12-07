@@ -79,8 +79,7 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="components/boards/partitions-mch2022.csv
 # Compiler optimization
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
 
-# HTTP server — limit open sockets to avoid LWIP socket exhaustion.
-# Default is 7; with RTSP + audio + NTP + PTP + WiFi the budget is tight.
+# HTTP server: only Sendspin's WebSocket.
 CONFIG_HTTPD_WS_SUPPORT=y
 
 # Memory Tweaks

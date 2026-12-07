@@ -12,7 +12,33 @@ const float eq_advanced_hz[EQ_ADVANCED_BANDS] = {
     25.0f,   40.0f,   63.0f,   100.0f,  160.0f,  250.0f,   400.0f,  630.0f,
     1000.0f, 1600.0f, 2500.0f, 4000.0f, 6300.0f, 10000.0f, 16000.0f};
 
-const char *const eq_simple_names[EQ_SIMPLE_BANDS] = {"Bass", "Mid", "Treble"};
+const char *const eq_basic_names[EQ_BASIC_BANDS] = {"Bass", "Mid", "Treble"};
+
+int eq_mode_next(int mode) {
+  switch (mode) {
+  case EQ_MODE_OFF:
+    return EQ_MODE_BASIC;
+  case EQ_MODE_BASIC:
+    return EQ_MODE_ADVANCED;
+  case EQ_MODE_ADVANCED:
+    return EQ_MODE_PRO;
+  default:
+    return EQ_MODE_OFF;
+  }
+}
+
+const char *eq_mode_name(int mode) {
+  switch (mode) {
+  case EQ_MODE_BASIC:
+    return "Basic";
+  case EQ_MODE_ADVANCED:
+    return "Advanced";
+  case EQ_MODE_PRO:
+    return "Pro";
+  default:
+    return "Off";
+  }
+}
 
 // Q of a band two thirds of an octave wide.
 #define ADVANCED_Q 2.15f
@@ -23,7 +49,7 @@ static void flat(bq_t chain[EQ_SLOTS]) {
   }
 }
 
-void eq_build_simple(const float db[EQ_SIMPLE_BANDS], bq_t chain[EQ_SLOTS]) {
+void eq_build_basic(const float db[EQ_BASIC_BANDS], bq_t chain[EQ_SLOTS]) {
   flat(chain);
   chain[0].type = BQ_BASS_SHELF;
   chain[0].freq_hz = 120.0f;
@@ -35,7 +61,7 @@ void eq_build_simple(const float db[EQ_SIMPLE_BANDS], bq_t chain[EQ_SLOTS]) {
   chain[2].type = BQ_TREBLE_SHELF;
   chain[2].freq_hz = 6000.0f;
   chain[2].gain_db = db[2];
-  for (int i = 0; i < EQ_SIMPLE_BANDS; i++) {
+  for (int i = 0; i < EQ_BASIC_BANDS; i++) {
     if (db[i] == 0.0f) {
       bq_init_bypass(&chain[i]); // flat costs nothing to run
     }

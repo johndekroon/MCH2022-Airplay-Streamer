@@ -48,6 +48,6 @@ typedef struct {
 } mdns_airplay_diag_t;
 
 /**
- * What the mDNS component is doing, for /api/system/info.
+ * What the mDNS component is doing, for diagnosis.
  */
 void mdns_airplay_diag(mdns_airplay_diag_t *out);

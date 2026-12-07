@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-AirPlay receiver app for the MCH2022 badge (ESP32-WROVER-E, 16 MB flash, 8 MB PSRAM, MS4344 I2S DAC, ILI9341 320x240 LCD, RP2040 co-processor for buttons, backlight and battery). AirPlay 1/2 (ALAC, AAC), Bluetooth A2DP sink (SBC, AAC, AVRCP cover art), Sendspin, a software EQ, its own UI and settings menu on the LCD, and a web UI. Based on rbouteiller/airplay-esp32, cut down to this one device.
+AirPlay receiver app for the MCH2022 badge (ESP32-WROVER-E, 16 MB flash, 8 MB PSRAM, MS4344 I2S DAC, ILI9341 320x240 LCD, RP2040 co-processor for buttons, backlight and battery). AirPlay 1/2 (ALAC, AAC), Bluetooth A2DP sink (SBC, AAC, AVRCP cover art), Sendspin, a software EQ, and its own UI and settings menu on the LCD. There is no web UI: every setting is on the badge, and Wi-Fi comes from the launcher (`import_launcher_wifi()` in `board.c`, at each start; no access point). Based on rbouteiller/airplay-esp32, cut down to this one device.
 
 **It is an AppFS app, never a flash image.** The badge launcher's bootloader starts it from AppFS. Install with mch2022-tools `app_push.py <bin> airplay "AirPlay receiver" 1 --run`; never `pio -t upload`/`idf.py flash`, which would overwrite the launcher, and never flash the bootloader or partition table the build makes. `components/boards/partitions-mch2022.csv` only tells the build how much room the app has. NVS is the launcher's too, so it is never erased; `CONFIG_SPI_FLASH_DANGEROUS_WRITE_ALLOWED` is set because ESP-IDF's write guard aborts for an app that runs from AppFS. No OTA. The app returns to the launcher with a restart (`mch2022_exit_to_launcher()`); to restart into the app itself use `board_restart()`, because the launcher treats a plain `esp_restart()` of a running app as a crash and boots itself.
 
@@ -25,7 +25,7 @@ pio run -e mch2022-bt -t menuconfig
 
 Sdkconfig defaults are layered via `cmake_extra_args` (left-to-right override): `config/sdkconfig.defaults` → `.bt` → `.mch2022` → `.emu`. **After changing a defaults file, delete the generated `sdkconfig.<env>`** or PlatformIO keeps the old config. Local variants: `config/sdkconfig.user.<name>` + `user_platformio.ini` (both gitignored), e.g. a build with `CONFIG_BOARD_TEST_HOOKS=y`, which adds `POST /api/test/action` (body: the action name, e.g. `next`) to press buttons over HTTP.
 
-PlatformIO never runs build-time custom commands, so generated sources (`www_embedded.c` from `data/www`, the fonts as C arrays) are written at CMake configure time with `execute_process`.
+PlatformIO never runs build-time custom commands, so generated sources (the fonts as C arrays) are written at CMake configure time with `execute_process`.
 
 ## Architecture
 
@@ -42,12 +42,12 @@ main/
 │   ├── audio_clock_map.c   # Sender time ↔ RTP (PTP for AP2, NTP for AP1)
 │   ├── audio_resample.c    # 44.1 → 48 kHz when that output rate is chosen
 │   ├── audio_output.c      # I2S output: channel mode → software EQ → volume
-│   ├── audio_eq.c          # Software EQ (/bq page, the menu's Equaliser)
+│   ├── audio_eq.c          # Software EQ (the menu's Equaliser)
 │   ├── audio_delay.c       # Per-output delay
 │   └── a2dp_sink.c         # Bluetooth A2DP sink, AVRCP, cover art, paired-device list
 ├── rtsp/ hap/ plist/       # AirPlay protocol, HomeKit pairing, property lists
-├── sendspin/               # Sendspin player role (WebSocket on the web server, Noise)
-├── network/                # wifi.c, ethernet.c (emulator only), mdns, ptp/ntp, web_server.c, dns_server.c, log_stream.c
+├── sendspin/               # Sendspin player role (WebSocket on http_server.c, Noise)
+├── network/                # wifi.c (station only), ethernet.c (emulator only), mdns, ptp/ntp, http_server.c (only for Sendspin and test hooks)
 ├── dacp_client.c           # Remote control of the AirPlay sender
 ├── playback_control.c      # Buttons and menu → the active source; local volume and mute
 ├── playback_events.c       # Per-source playback state, fanned out as an aggregate
@@ -66,7 +66,6 @@ components/
 - **Task stacks stay in internal RAM** (`main/spiram_task.h`): flash operations disable the cache, so a stack in SPIRAM trips `esp_task_stack_is_sane_cache_disabled()`. Large *local* buffers are the opposite problem: `CONFIG_ESP_MAIN_TASK_STACK_SIZE` is 3584 bytes, so anything of that order belongs in a `heap_caps_calloc(..., MALLOC_CAP_SPIRAM)` allocation.
 - **Internal DRAM is the binding constraint** with Wi-Fi and the BT controller resident; `main.c` logs it per startup stage (`log_dram()`).
 - **Display**: an RGB565 frame in PSRAM drawn by `mch2022/gfx.c` + `mch2022/ui.c` with Saira Condensed (`scripts/gen_mch2022_fonts.py`), only changed rows redrawn (`ui_damage()`). The panel's cool cast is corrected on the way out (`PANEL_GAMMA`/`PANEL_GAIN_*`), so the frame and host PNGs keep the design's colours. `CONFIG_ESP32_REV_MIN_3` drops the PSRAM cache workaround. The backlight is an RP2040 register (`board_display_backlight()`). Upside down (BNO055 accelerometer, `board_display_upside_down()`) the display task resends the frame with MADCTL turned 180° and the board swaps the joystick directions (`mch2022_buttons_turn_over()`); the frame itself is never rotated.
-- **Web UI**: pages in `data/www` are built into the firmware (`scripts/gen_www_embedded.py`) and served through `STATIC_FILES` in `web_server.c`. Each loads `/shell.js` first, which draws the navigation, the status strip (polls `/api/status`), the restart banner and the log drawer, and gives pages `Shell.get/post` (one request at a time: the server has few sockets), `Shell.info()`, `Shell.tick()` and `Shell.refresh()`. A setting that needs a restart belongs in the `restart` list of `status_handler`.
 - **Audio pipeline**: receiver → decode worker → RTP-addressed timeline → scheduler → `audio_output`. The scheduler anchors on the sender's clock (PTP for AirPlay 2, NTP for AirPlay 1), prerolls, then closes a drift servo against the DMA play position.
 - **One processing path to I2S**: every source goes through `process_pcm()` in `audio_output.c` — channel mode, the software EQ, then software volume (the MS4344 has none). AirPlay and Sendspin get it from the playback task; Bluetooth calls `audio_output_write_pcm()`. The gain comes from `playback_control_output_volume_q15()`: AirPlay's session level, otherwise the local level and mute.
 - **Output source indirection**: the playback task pulls through `audio_output_read_source()` (`audio_output_common.c`), which defaults to `audio_receiver_read` until something calls `audio_output_set_source()`. That is how Sendspin renders from its own engine without touching the AirPlay path.

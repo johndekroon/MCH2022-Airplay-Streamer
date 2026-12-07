@@ -133,9 +133,6 @@ esp_err_t esp_netif_init(void) {
 esp_netif_t *esp_netif_create_default_wifi_sta(void) {
   return &s_netif;
 }
-esp_netif_t *esp_netif_create_default_wifi_ap(void) {
-  return &s_netif;
-}
 esp_err_t esp_netif_set_hostname(esp_netif_t *netif, const char *hostname) {
   (void)netif;
   (void)hostname;
@@ -253,7 +250,7 @@ static void boot(int aps) {
   s_unanswered = 0;
   memset(&s_sta, 0, sizeof(s_sta));
   set_aps(aps);
-  wifi_init_apsta(NULL, NULL);
+  wifi_init_sta();
   event_handler(NULL, WIFI_EVENT, WIFI_EVENT_STA_START, NULL);
   s_connects = 0;
   s_scans = 0;

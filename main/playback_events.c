@@ -34,8 +34,8 @@ static int listener_count = 0;
 static src_state_t s_state[PLAYBACK_SOURCE_COUNT];
 static playback_source_t s_active = PLAYBACK_SOURCE_NONE;
 
-// The last now-playing forwarded, kept for pollers such as the web UI, which
-// cannot take a listener slot. Built up the way the display builds its own:
+// The last now-playing forwarded, kept for pollers, which cannot take a
+// listener slot. Built up the way the display builds its own:
 // an event's empty strings leave the field as it was.
 static playback_metadata_t s_meta;
 static playback_source_t s_meta_source = PLAYBACK_SOURCE_NONE;

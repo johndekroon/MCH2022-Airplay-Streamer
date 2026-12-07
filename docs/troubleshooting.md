@@ -68,13 +68,13 @@ with `app_push.py`.
 ### The badge does not join my Wi-Fi
 
 - **2.4 GHz only.** The ESP32 cannot see 5 GHz networks.
-- **No WPA2-Enterprise.** The app takes over the launcher's network at the first start,
-  but not a WPA2-Enterprise one such as the event network. It opens its access point,
-  `MCH2022-AirPlay`, instead; join it and set up a network at `http://192.168.4.1`.
+- **Set up in the launcher.** The app uses the launcher's network (**Settings › WiFi
+  settings** there), read each time it starts.
+- **No WPA2-Enterprise.** The app cannot join one, such as the event network; pick
+  another in the launcher, for example a phone's hotspot.
 - **Wi-Fi switched off.** With **Settings › Streaming › Wi-Fi** off the badge is a
   Bluetooth speaker only, and AirPlay and Sendspin do not start.
-- After five failed attempts the badge opens its access point again, and keeps retrying
-  the network in the background.
+- When the network cannot be reached, the badge keeps retrying in the background.
 
 ## No sound
 
@@ -173,5 +173,5 @@ toolchain pinned in `platformio.ini` on the first build.
 ## Still stuck?
 
 Collect the serial log at 115200 baud from the first USB serial port, the build
-environment you used and the firmware version (on the About page and the web UI's
-Speaker page). Serial output makes the difference between a guess and a diagnosis.
+environment you used and the firmware version (on the About page: Select on the
+first page of the menu). Serial output makes the difference between a guess and a diagnosis.

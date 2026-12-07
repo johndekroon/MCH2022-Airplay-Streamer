@@ -4,7 +4,7 @@ menu "MCH2022 badge"
         bool "Test hooks: simulated button presses over HTTP"
         default n
         help
-            Adds POST /api/test/action to the web server. The body names a
+            Adds POST /api/test/action to the HTTP server. The body names a
             badge input action (e.g. "play/pause", "next", "volume up"), which
             runs exactly as a button press would. For testing on the device;
             leave off in released firmware.

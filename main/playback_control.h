@@ -116,7 +116,7 @@ int playback_control_get_level_percent(void);
 /**
  * The software gain the output applies (Q15, 32768 = unity). AirPlay's is its
  * session's; Sendspin, which the output task also plays, plays at the local
- * level, so the buttons, the web UI and a Sendspin server's
+ * level, so the buttons and a Sendspin server's
  * volume and mute reach it too.
  */
 int32_t playback_control_output_volume_q15(void);

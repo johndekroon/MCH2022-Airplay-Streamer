@@ -445,9 +445,11 @@ typedef struct {
   bool ethernet; // connected over Ethernet (the emulator's open_eth)
   bool wifi_off; // switched off in the menu
   bool configured;
+  int wifi_bars; // the signal, for the status bar's icon
 } network_t;
 
 static void read_network(network_t *net) {
+  const int wifi_bars = net->wifi_bars;
   memset(net, 0, sizeof(*net));
   settings_get_device_name(net->device_name, sizeof(net->device_name));
   net->ethernet = ethernet_is_connected();
@@ -461,6 +463,10 @@ static void read_network(network_t *net) {
     ethernet_get_ip_str(net->ip, sizeof(net->ip));
   } else if (net->connected) {
     wifi_get_ip_str(net->ip, sizeof(net->ip));
+    wifi_ap_record_t ap;
+    net->wifi_bars = esp_wifi_sta_get_ap_info(&ap) == ESP_OK
+                         ? ui_wifi_bars(ap.rssi, wifi_bars)
+                         : wifi_bars;
   }
 }
 
@@ -522,7 +528,7 @@ static void fill_state(ui_state_t *st, const network_t *net) {
   snprintf(st->ip, sizeof(st->ip), "%s", net->ip);
   st->ethernet = net->ethernet;
   st->wifi = net->connected && !net->ethernet;
-  st->ap_ssid = CONFIG_DEFAULT_AP_SSID;
+  st->wifi_bars = net->wifi_bars;
 #ifdef CONFIG_BT_A2DP_ENABLE
   st->bluetooth = settings_bt_enabled();
 #endif
@@ -724,18 +730,48 @@ static void env_sendspin_info(char *pin, size_t pin_len, char *server,
   if (sendspin_server_connected()) {
     snprintf(server, server_len, "Connected");
   } else if (paired > 0) {
-    snprintf(server, server_len, "%u paired, not connected", paired);
+    snprintf(server, server_len, "%u paired", paired);
   } else {
-    snprintf(server, server_len, "None paired yet");
+    snprintf(server, server_len, "None paired");
   }
+}
+
+static int env_sendspin_paired(bool *connected) {
+  *connected = false;
+  if (!settings_sendspin_enabled()) {
+    return -1;
+  }
+  *connected = sendspin_server_connected();
+  return (int)sendspin_paired_count();
+}
+
+static void env_sendspin_forget(void) {
+  esp_err_t err = sendspin_forget_pairings();
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Forgetting Sendspin servers: %s", esp_err_to_name(err));
+  }
+}
+
+// mDNS announces the new identity only from the next start.
+static bool s_sendspin_new_identity;
+
+static void env_sendspin_new_identity(void) {
+  esp_err_t err = sendspin_reset_identity();
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "New Sendspin identity: %s", esp_err_to_name(err));
+    return;
+  }
+  s_sendspin_new_identity = true;
 }
 #endif
 
 static bool env_restart_pending(void) {
   bool pending = settings_airplay_v1_configured() != settings_airplay_v1();
 #ifdef CONFIG_SENDSPIN_ENABLE
-  pending = pending || settings_sendspin_enabled_configured() !=
-                           settings_sendspin_enabled();
+  pending =
+      pending ||
+      settings_sendspin_enabled_configured() != settings_sendspin_enabled() ||
+      s_sendspin_new_identity;
 #endif
   return pending;
 }
@@ -820,6 +856,9 @@ static const menu_env_t k_env = {
     .sendspin_enabled = env_sendspin_enabled,
     .set_sendspin_enabled = env_set_sendspin_enabled,
     .sendspin_info = env_sendspin_info,
+    .sendspin_paired = env_sendspin_paired,
+    .sendspin_forget = env_sendspin_forget,
+    .sendspin_new_identity = env_sendspin_new_identity,
 #endif
     .restart_pending = env_restart_pending,
     .restart = env_restart,
@@ -893,7 +932,7 @@ static void set_lit(bool lit) {
 
 static void display_task(void *arg) {
   (void)arg;
-  network_t net;
+  network_t net = {0};
   read_network(&net);
   uint32_t last_net_ms = now_ms();
   uint32_t last_activity_ms = now_ms();
@@ -1059,7 +1098,7 @@ void display_init(void *bus) {
   gfx_init(&s_gfx, s_frame, LCD_W, LCD_H);
 
   // The first frame before the panel shows anything.
-  network_t net;
+  network_t net = {0};
   read_network(&net);
   fill_state(&s_state, &net);
   draw(&s_state);

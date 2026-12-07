@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: 2026 airplay-esp32 contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-#include <ctype.h>
 #include <string.h>
 #include <stdlib.h>
 #include "freertos/FreeRTOS.h"
@@ -25,8 +24,8 @@ static EventGroupHandle_t s_wifi_event_group;
 #define WIFI_CONNECTED_BIT BIT0
 #define WIFI_FAIL_BIT      BIT1
 
-// Re-enable AP after this many consecutive failures
-#define AP_REENABLE_THRESHOLD 5
+// Quick retries before backing off
+#define FAST_RETRIES 5
 // An attempt that never reports back is tried again after this long
 #define ATTEMPT_TIMEOUT_S 60
 // lwIP DHCP hostnames are limited to 31 characters plus the trailing NUL.
@@ -34,7 +33,6 @@ static EventGroupHandle_t s_wifi_event_group;
 
 static int s_retry_num = 0;
 static esp_netif_t *s_sta_netif = NULL;
-static esp_netif_t *s_ap_netif = NULL;
 static bool s_wifi_initialized = false;
 static bool s_sta_connected = false;
 static bool s_bssid_set = false;
@@ -50,9 +48,6 @@ static bool s_rejected_set = false;
 static uint8_t s_unanswered_bssid[6];
 static int s_unanswered = 0;
 static esp_timer_handle_t s_retry_timer = NULL;
-
-// Saved AP config from init, used to re-enable AP without duplication
-static wifi_config_t s_ap_config;
 
 static void wifi_select_best_ap(const char *ssid);
 static void scan_and_connect_task(void *arg);
@@ -120,8 +115,8 @@ static void retry_timer_callback(void *arg) {
 static void schedule_retry(void) {
   // Exponential backoff: 5s, 10s, 20s, 30s (max)
   int delay_s = 5;
-  if (s_retry_num > AP_REENABLE_THRESHOLD) {
-    int backoff_count = s_retry_num - AP_REENABLE_THRESHOLD;
+  if (s_retry_num > FAST_RETRIES) {
+    int backoff_count = s_retry_num - FAST_RETRIES;
     delay_s = 5 * (1 << (backoff_count > 3 ? 3 : backoff_count));
     if (delay_s > 30) {
       delay_s = 30;
@@ -130,18 +125,6 @@ static void schedule_retry(void) {
   ESP_LOGI(TAG, "Scheduling retry in %d seconds", delay_s);
   esp_timer_stop(s_retry_timer);
   esp_timer_start_once(s_retry_timer, (uint64_t)delay_s * 1000000);
-}
-
-static void enable_ap_mode(void) {
-  wifi_mode_t mode;
-  if (esp_wifi_get_mode(&mode) == ESP_OK && mode != WIFI_MODE_APSTA) {
-    ESP_LOGI(TAG, "Re-enabling AP mode for configuration access");
-    if (!s_ap_netif) {
-      s_ap_netif = esp_netif_create_default_wifi_ap();
-    }
-    esp_wifi_set_mode(WIFI_MODE_APSTA);
-    esp_wifi_set_config(WIFI_IF_AP, &s_ap_config);
-  }
 }
 
 static bool reason_is_refusal(uint16_t reason) {
@@ -203,19 +186,18 @@ static void event_handler(void *arg, esp_event_base_t event_base,
 
     s_retry_num++;
 
-    if (s_retry_num < AP_REENABLE_THRESHOLD) {
+    if (s_retry_num < FAST_RETRIES) {
       // Fast retries — reconnect immediately
       ESP_LOGI(TAG, "Retrying connection (%d/%d)...", s_retry_num,
-               AP_REENABLE_THRESHOLD);
+               FAST_RETRIES);
       reconnect();
     } else {
-      if (s_retry_num == AP_REENABLE_THRESHOLD) {
+      if (s_retry_num == FAST_RETRIES) {
         xEventGroupSetBits(s_wifi_event_group, WIFI_FAIL_BIT);
         ESP_LOGW(TAG,
                  "WiFi connection failed after %d attempts, switching to "
                  "backoff retries",
-                 AP_REENABLE_THRESHOLD);
-        enable_ap_mode();
+                 FAST_RETRIES);
       }
       // Delayed retries with backoff
       schedule_retry();
@@ -228,15 +210,6 @@ static void event_handler(void *arg, esp_event_base_t event_base,
     s_sta_connected = true;
     esp_timer_stop(s_retry_timer);
     xEventGroupSetBits(s_wifi_event_group, WIFI_CONNECTED_BIT);
-
-    // Disable AP mode when STA connects
-    wifi_mode_t mode;
-    if (esp_wifi_get_mode(&mode) == ESP_OK && mode == WIFI_MODE_APSTA) {
-      ESP_LOGI(TAG, "STA connected, disabling AP mode");
-      esp_wifi_set_mode(WIFI_MODE_STA);
-    }
-  } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_AP_START) {
-    ESP_LOGI(TAG, "AP started");
   }
 }
 
@@ -397,28 +370,21 @@ static void wifi_init_base(void) {
   s_wifi_initialized = true;
 }
 
-void wifi_init_apsta(const char *ap_ssid, const char *ap_password) {
-  wifi_init_base();
+void wifi_init_sta(void) {
+  char ssid[33] = {0};
+  char password[65] = {0};
+  if (settings_get_wifi_ssid(ssid, sizeof(ssid)) != ESP_OK || ssid[0] == '\0') {
+    ESP_LOGI(TAG, "No network: set one up in the badge launcher");
+    return;
+  }
+  (void)settings_get_wifi_password(password, sizeof(password));
 
+  wifi_init_base();
   if (!s_sta_netif) {
     s_sta_netif = esp_netif_create_default_wifi_sta();
     char dev_name[65];
     settings_get_device_name(dev_name, sizeof(dev_name));
     wifi_set_hostname(dev_name);
-  }
-  if (!s_ap_netif) {
-    s_ap_netif = esp_netif_create_default_wifi_ap();
-  }
-
-  // Configure STA
-  char ssid[33] = {0};
-  char password[65] = {0};
-  bool has_credentials = false;
-
-  if (settings_get_wifi_ssid(ssid, sizeof(ssid)) == ESP_OK &&
-      settings_get_wifi_password(password, sizeof(password)) == ESP_OK &&
-      strlen(ssid) > 0) {
-    has_credentials = true;
   }
 
   wifi_config_t sta_config = {0};
@@ -430,56 +396,12 @@ void wifi_init_apsta(const char *ap_ssid, const char *ap_password) {
          strnlen(password, sizeof(sta_config.sta.password)));
   sta_config.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
 
-  // Configure AP and save for later re-enable
-  const char *default_ssid = ap_ssid ? ap_ssid : CONFIG_DEFAULT_AP_SSID;
-  const char *default_password =
-      ap_password ? ap_password : CONFIG_DEFAULT_AP_PASSWORD;
-
-  memset(&s_ap_config, 0, sizeof(s_ap_config));
-  strncpy((char *)s_ap_config.ap.ssid, default_ssid,
-          sizeof(s_ap_config.ap.ssid) - 1);
-  s_ap_config.ap.ssid_len = strlen(default_ssid);
-  s_ap_config.ap.channel = 1;
-  s_ap_config.ap.max_connection = 4;
-
-  // WPA2 takes an 8-63 character passphrase or a 64-digit hex key; anything
-  // else makes esp_wifi_set_config() fail with ESP_ERR_WIFI_PASSWORD. The AP
-  // is the setup and recovery path, so a bad configured password must not
-  // abort boot: fall back to an open AP and say why.
-  size_t pw_len = strlen(default_password);
-  bool pw_valid = pw_len >= 8 && pw_len <= 64;
-  if (pw_len == 64) {
-    for (size_t i = 0; i < pw_len && pw_valid; i++) {
-      pw_valid = isxdigit((unsigned char)default_password[i]) != 0;
-    }
-  }
-  if (pw_len > 0 && !pw_valid) {
-    ESP_LOGE(TAG,
-             "AP password must be 8-63 characters or 64 hex digits (got %u "
-             "characters); starting an open AP instead",
-             (unsigned)pw_len);
-  }
-
-  if (!pw_valid) {
-    s_ap_config.ap.authmode = WIFI_AUTH_OPEN;
-  } else {
-    // Like the STA key above, the field is taken without a terminator, so a
-    // 64-digit hex key needs all 64 bytes.
-    memcpy(s_ap_config.ap.password, default_password, pw_len);
-    s_ap_config.ap.authmode = WIFI_AUTH_WPA2_PSK;
-  }
-
   s_retry_num = 0;
 
-  ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
+  ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
   ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &sta_config));
-  ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &s_ap_config));
   ESP_ERROR_CHECK(esp_wifi_start());
-
-  ESP_LOGI(TAG, "AP+STA mode started: AP SSID=%s", default_ssid);
-  if (has_credentials) {
-    ESP_LOGI(TAG, "Connecting to WiFi: %s", ssid);
-  }
+  ESP_LOGI(TAG, "Connecting to WiFi: %s", ssid);
 }
 
 bool wifi_wait_connected(uint32_t timeout_ms) {
@@ -526,70 +448,6 @@ esp_err_t wifi_get_ip_str(char *ip_str, size_t len) {
   return err;
 }
 
-esp_err_t wifi_scan(wifi_ap_record_t **ap_list, uint16_t *ap_count) {
-  if (!ap_list || !ap_count) {
-    return ESP_ERR_INVALID_ARG;
-  }
-
-  // Stop any pending retry and disconnect cleanly
-  esp_timer_stop(s_retry_timer);
-  esp_wifi_disconnect();
-  vTaskDelay(pdMS_TO_TICKS(100));
-
-  // Clear BSSID lock so next connect can use a fresh scan result
-  if (s_bssid_set) {
-    wifi_config_t sta_cfg;
-    if (esp_wifi_get_config(WIFI_IF_STA, &sta_cfg) == ESP_OK) {
-      memset(sta_cfg.sta.bssid, 0, sizeof(sta_cfg.sta.bssid));
-      sta_cfg.sta.bssid_set = false;
-      esp_wifi_set_config(WIFI_IF_STA, &sta_cfg);
-    }
-    s_bssid_set = false;
-  }
-
-  wifi_scan_config_t scan_config = {
-      .ssid = NULL,
-      .bssid = NULL,
-      .channel = 0,
-      .show_hidden = true,
-  };
-
-  esp_err_t err = esp_wifi_scan_start(&scan_config, true);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "WiFi scan failed: %s", esp_err_to_name(err));
-    return err;
-  }
-
-  uint16_t number = 0;
-  err = esp_wifi_scan_get_ap_num(&number);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "Failed to get AP count: %s", esp_err_to_name(err));
-    return err;
-  }
-
-  if (number == 0) {
-    *ap_list = NULL;
-    *ap_count = 0;
-    return ESP_OK;
-  }
-
-  wifi_ap_record_t *aps = malloc(sizeof(wifi_ap_record_t) * number);
-  if (!aps) {
-    return ESP_ERR_NO_MEM;
-  }
-
-  err = esp_wifi_scan_get_ap_records(&number, aps);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "Failed to get AP records: %s", esp_err_to_name(err));
-    free(aps);
-    return err;
-  }
-
-  *ap_list = aps;
-  *ap_count = number;
-  return ESP_OK;
-}
-
 void wifi_stop(void) {
   if (s_wifi_initialized) {
     esp_timer_stop(s_retry_timer);
@@ -609,7 +467,7 @@ void wifi_set_enabled(bool enabled) {
   settings_set_wifi_enabled(enabled);
   if (enabled && !s_wifi_initialized) {
     ESP_LOGI(TAG, "Wi-Fi on");
-    wifi_init_apsta(NULL, NULL);
+    wifi_init_sta();
   } else if (!enabled && s_wifi_initialized) {
     ESP_LOGI(TAG, "Wi-Fi off");
     wifi_stop();
