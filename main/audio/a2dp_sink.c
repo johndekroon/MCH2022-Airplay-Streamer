@@ -57,8 +57,17 @@ static const char *TAG = "bt_a2dp";
 /* Configuration                                                              */
 /* ========================================================================== */
 
-#define RINGBUF_SIZE     ((size_t)16 * 1024)
-#define RINGBUF_PREFETCH (RINGBUF_SIZE * 6 / 10)
+// The PCM between the Bluetooth stack and I2S, in PSRAM. Wi-Fi shares the
+// radio in time slices (a period of over 100 ms): while it has the radio, the
+// source's packets wait and then come in a burst, 40-60 ms late at worst.
+// Playback starts once RINGBUF_PREFETCH is buffered, about 93 ms at 44.1 kHz,
+// and starts over from there when the buffer runs dry. Twice that is the most
+// it holds, so a source that runs ahead adds at most another 93 ms.
+#define RINGBUF_SIZE     ((size_t)32 * 1024)
+#define RINGBUF_PREFETCH ((size_t)16 * 1024)
+// The delay reported to the phone, so it can keep video in sync: the buffer,
+// decoding and the I2S DMA (46 ms). In 0.1 ms.
+#define SINK_DELAY_TENTH_MS 1500
 
 #define BT_TASK_STACK 4096
 #define BT_TASK_PRIO  (configMAX_PRIORITIES - 3)
@@ -130,13 +139,17 @@ static volatile bool s_vol_ntf_pending =
 
 static RingbufHandle_t s_ringbuf = NULL;
 static SemaphoreHandle_t s_i2s_sem = NULL;
-static ringbuf_mode_t s_ringbuf_mode = RINGBUF_MODE_PREFETCHING;
+static volatile ringbuf_mode_t s_ringbuf_mode = RINGBUF_MODE_PREFETCHING;
+static uint32_t s_underruns; // the writer's: the buffer ran dry mid-stream
 
 static TaskHandle_t s_bt_task_handle = NULL;
 static TaskHandle_t s_i2s_task_handle = NULL;
 static QueueHandle_t s_bt_task_queue = NULL;
 
 static uint32_t s_sample_rate = 44100;
+// The codec's rate, for the writer to set: the codec is configured before
+// AirPlay has let go of I2S, and I2S must not be retuned under its writer.
+static volatile bool s_rate_pending;
 
 /* ========================================================================== */
 /* BT App Task — context-switch from BT stack to app task                     */
@@ -194,19 +207,45 @@ static void bt_i2s_writer_task(void *arg) {
   static const int16_t silence[256] = {0};
 
   while (s_i2s_task_running) {
-    size_t item_size = 0;
-    void *data =
-        xRingbufferReceiveUpTo(s_ringbuf, &item_size, pdMS_TO_TICKS(20), 512);
+    // Here I2S is ours alone: AirPlay stopped before this task started.
+    if (s_rate_pending) {
+      s_rate_pending = false;
+      audio_output_set_sample_rate(s_sample_rate);
+    }
     // Through the same processing as AirPlay: channel mode, software EQ and
     // software volume.
     int32_t volume_q15 = atomic_load(&s_volume_q15);
+    size_t item_size = 0;
+    void *data = NULL;
+    if (s_ringbuf_mode != RINGBUF_MODE_PREFETCHING) {
+      data =
+          xRingbufferReceiveUpTo(s_ringbuf, &item_size, pdMS_TO_TICKS(20), 512);
+    }
     if (data != NULL && item_size > 0) {
       audio_output_write_pcm(data, item_size, volume_q15, portMAX_DELAY);
       vRingbufferReturnItem(s_ringbuf, data);
-    } else {
-      // Buffer underrun — write silence to keep I2S fed
-      audio_output_write_pcm(silence, sizeof(silence), volume_q15,
-                             pdMS_TO_TICKS(10));
+      continue;
+    }
+    if (s_ringbuf_mode == RINGBUF_MODE_PROCESSING) {
+      // Ran dry, mid-stream or at a pause: fill up again before playing on,
+      // rather than play each packet as it trickles in.
+      s_ringbuf_mode = RINGBUF_MODE_PREFETCHING;
+      if (s_audio_started) {
+        s_underruns++;
+        ESP_LOGW(TAG, "Buffer ran dry (%" PRIu32 " this connection), refilling",
+                 s_underruns);
+      }
+    }
+    // Silence keeps I2S fed meanwhile, at the pace I2S takes it. (A short
+    // timeout is no good: i2s_channel_write() takes milliseconds, and one tick
+    // in milliseconds rounds back down to no wait at all, so the loop spun on
+    // a full DMA and starved IDLE1 into the task watchdog in a long stall.)
+    const esp_err_t err = audio_output_write_pcm(silence, sizeof(silence),
+                                                 volume_q15, portMAX_DELAY);
+    if (err != ESP_OK) {
+      // A refusing channel returns at once: back off rather than spin.
+      ESP_LOGW(TAG, "I2S write failed: %s", esp_err_to_name(err));
+      vTaskDelay(pdMS_TO_TICKS(100));
     }
   }
 
@@ -220,9 +259,11 @@ static void i2s_task_start(void) {
   }
 
   s_ringbuf_mode = RINGBUF_MODE_PREFETCHING;
+  s_underruns = 0;
 
   if (s_ringbuf == NULL) {
-    s_ringbuf = xRingbufferCreate(RINGBUF_SIZE, RINGBUF_TYPE_BYTEBUF);
+    s_ringbuf = xRingbufferCreateWithCaps(RINGBUF_SIZE, RINGBUF_TYPE_BYTEBUF,
+                                          MALLOC_CAP_SPIRAM);
   }
   if (s_i2s_sem == NULL) {
     s_i2s_sem = xSemaphoreCreateBinary();
@@ -254,7 +295,7 @@ static void i2s_task_stop(void) {
     while ((data = xRingbufferReceive(s_ringbuf, &size, 0)) != NULL) {
       vRingbufferReturnItem(s_ringbuf, data);
     }
-    vRingbufferDelete(s_ringbuf);
+    vRingbufferDeleteWithCaps(s_ringbuf);
     s_ringbuf = NULL;
   }
 
@@ -301,7 +342,8 @@ static void bt_a2dp_data_cb(const uint8_t *data, uint32_t len) {
     break;
 
   case RINGBUF_MODE_DROPPING:
-    if (free_size > RINGBUF_PREFETCH) {
+    // Back in once it is down to the prefetch level.
+    if (free_size >= RINGBUF_SIZE - RINGBUF_PREFETCH) {
       s_ringbuf_mode = RINGBUF_MODE_PROCESSING;
       xRingbufferSend(rb, data, len, 0);
     }
@@ -401,9 +443,9 @@ static void dec_configure(const esp_a2d_mcc_t *mcc) {
         .type = ESP_AUDIO_TYPE_SBC, .cfg = &sbc_cfg, .cfg_sz = sizeof(sbc_cfg)};
     err = esp_audio_dec_open(&cfg, &s_dec);
     ESP_LOGI(TAG,
-             "SBC: %" PRIu32 " Hz mode=0x%x blocks=0x%x subbands=0x%x "
-             "alloc=0x%x bitpool %u-%u",
-             mcc_sample_rate(mcc), sbc->ch_mode, sbc->block_len,
+             "SBC: %" PRIu32 " Hz (sf=0x%x) mode=0x%x blocks=0x%x "
+             "subbands=0x%x alloc=0x%x bitpool %u-%u",
+             mcc_sample_rate(mcc), sbc->samp_freq, sbc->ch_mode, sbc->block_len,
              sbc->num_subbands, sbc->alloc_mthd, sbc->min_bitpool,
              sbc->max_bitpool);
   }
@@ -779,7 +821,7 @@ static void bt_a2dp_evt_handler(uint16_t event, void *param) {
 #ifdef CONFIG_BT_A2DP_USE_EXTERNAL_CODEC
     s_sample_rate = mcc_sample_rate(&a2d->audio_cfg.mcc);
     dec_configure(&a2d->audio_cfg.mcc);
-    audio_output_set_sample_rate(s_sample_rate);
+    s_rate_pending = true;
 #else
     if (a2d->audio_cfg.mcc.type == ESP_A2D_MCT_SBC) {
       // Use the new struct-based CIE accessors
@@ -794,7 +836,7 @@ static void bt_a2dp_evt_handler(uint16_t event, void *param) {
         s_sample_rate = 16000;
       }
       ESP_LOGI(TAG, "SBC sample rate: %" PRIu32 " Hz", s_sample_rate);
-      audio_output_set_sample_rate(s_sample_rate);
+      s_rate_pending = true;
     }
 #endif
     break;
@@ -817,11 +859,24 @@ static void bt_a2dp_evt_handler(uint16_t event, void *param) {
              a2d->a2d_prof_stat.init_state == ESP_A2D_INIT_SUCCESS
                  ? "inited"
                  : "deinited");
-#ifdef CONFIG_BT_A2DP_USE_EXTERNAL_CODEC
     if (a2d->a2d_prof_stat.init_state == ESP_A2D_INIT_SUCCESS) {
+#ifdef CONFIG_BT_A2DP_USE_EXTERNAL_CODEC
       register_stream_endpoints();
-    }
 #endif
+      esp_err_t err = esp_a2d_sink_set_delay_value(SINK_DELAY_TENTH_MS);
+      if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Delay report: %s", esp_err_to_name(err));
+      }
+    }
+    break;
+
+  case ESP_A2D_SNK_SET_DELAY_VALUE_EVT:
+    ESP_LOGI(TAG, "Delay report: %u.%u ms%s",
+             a2d->a2d_set_delay_value_stat.delay_value / 10U,
+             a2d->a2d_set_delay_value_stat.delay_value % 10U,
+             a2d->a2d_set_delay_value_stat.set_state == ESP_A2D_SET_SUCCESS
+                 ? ""
+                 : " refused");
     break;
 
   default:

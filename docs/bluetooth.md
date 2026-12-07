@@ -21,13 +21,18 @@ The `mch2022` and `mch2022-emu` builds leave Bluetooth out.
 - The phone's volume is applied in software, mapped onto −30 to 0 dB; the bottom of the
   phone's slider is silence. It is saved to NVS when the phone disconnects.
 - Audio goes through the same channel mode and [software EQ](software-eq.md) as AirPlay.
+- Wi-Fi and Bluetooth share one radio, in turns (time slices of over 100 ms). While
+  Wi-Fi has it, the phone's packets wait, so the badge buffers about 93 ms before it
+  plays. If the buffer still runs dry it fills up again first, and the console logs
+  `Buffer ran dry`. The badge reports 150 ms of delay to the phone, which keeps video in
+  sync. With Wi-Fi switched off (Settings › Streaming) Bluetooth has the radio to itself.
 
 The [coexistence diagram](architecture.md#runtime-coexistence-rules) shows how the
 sources hand off to each other.
 
 ## Pairing
 
-The badge uses the speaker name, set in the settings menu or the web UI, as its
+The badge uses the speaker name, set in the settings menu, as its
 Bluetooth name. A new name applies at once.
 
 Pairing uses Secure Simple Pairing with numeric comparison

@@ -119,10 +119,13 @@ Other things that help:
 - **Improve the Wi-Fi signal.** The receiver needs a consistent connection; a marginal
   signal produces exactly this symptom. The About page (Select on the first settings page)
   shows the signal strength.
+- **Bluetooth drops out while Wi-Fi is on**: the two share the radio. Switch Wi-Fi off
+  in Settings › Streaming if you only use Bluetooth, and look for `Buffer ran dry` in the
+  console; see [Bluetooth](bluetooth.md).
 - **Turn off cover art** if drop-outs come when a track changes; see
   [Cover art](airplay-tuning.md#cover-art).
 - **Clipping on loud tracks** with an EQ boost: turn the volume down. See
-  [Software EQ](software-eq.md#the-web-page).
+  [Software EQ](software-eq.md#how-it-plays).
 
 ### Out of sync with a HomePod in multi-room
 
