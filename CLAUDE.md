@@ -84,7 +84,9 @@ components/
 
 **CI** (`.github/workflows/ci.yml`): formatting and every host test, clang-tidy, then builds `mch2022-bt` and `mch2022-emu` with `idf.py` and uploads the app binaries.
 
-**Host tests**: `for t in tests/*/run.py; do python3 "$t"; done`. Each compiles the real code with the host C compiler and small mocks: PTP filter, EQ, biquad shapes, resend tracker, binary plists, scheduler, timeline, per-output delay, Wi-Fi reconnect, the AirPlay 2 event channel (`rtsp_remote`, needs libsodium via pkg-config and local sockets), the badge's buttons and orientation, and its screens: `tests/mch2022_ui/run.py` renders every screen to PNGs in `tests/mch2022_ui/out/` with the real fonts, failing if anything is drawn in the side margins. `tests/bq_page/run.py` needs Node.js: it lifts the filter code out of `data/www/bq.html` and checks the page draws exactly what the firmware designs.
+**Host tests**: `for t in tests/*/run.py; do python3 "$t"; done`. Each compiles the real code with the host C compiler and small mocks: PTP filter, EQ, biquad shapes, resend tracker, binary plists, scheduler, timeline, per-output delay, Wi-Fi reconnect, the AirPlay 2 event channel (`rtsp_remote`, needs libsodium via pkg-config and local sockets), the badge's buttons and orientation, and its screens: `tests/mch2022_ui/run.py` renders every screen to PNGs in `tests/mch2022_ui/out/` with the real fonts, failing if anything is drawn in the side margins.
+
+**Screenshots**: `docs/images/` is made from the UI test's renders by `scripts/gen_doc_screens.py` (Pillow); run `tests/mch2022_ui/run.py` first and regenerate after a UI change.
 
 **Hatchery**: `hatchery/` holds the icon (`scripts/gen_hatchery_icon.py`) and the description; `scripts/hatchery_bundle.py` checks a `mch2022-bt` binary (this app, fits, not `-dirty`) and writes `main.bin`, `icon.png`, `README.md` for the upload form. CI uploads that folder as the `hatchery` artifact. See `docs/hatchery.md`.
 

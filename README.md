@@ -8,6 +8,11 @@ shows what is playing, with cover art, and has its own settings menu.
 It is based on [airplay-esp32](https://github.com/rbouteiller/airplay-esp32) by Rémi
 Bouteiller, cut down to this one device.
 
+![Now playing, the settings menu, and the equaliser's Advanced and Pro pages](docs/images/screens.png)
+
+*Screens drawn by the firmware's own UI code (`tests/mch2022_ui`, then
+`scripts/gen_doc_screens.py`); the cover art is a stand-in.*
+
 ## Features
 
 - **AirPlay 2 and AirPlay 1**, with ALAC and AAC, metadata, cover art and the sender's
@@ -15,10 +20,12 @@ Bouteiller, cut down to this one device.
 - **Bluetooth A2DP** with SBC and AAC, AVRCP controls and cover art; pairing is confirmed
   on the badge
 - **Sendspin** (experimental), off until switched on in the settings
-- **Equaliser** in software, from the menu or the web page at `/bq`
+- **Equaliser** in software: off, bass/mid/treble, a 15-band graphic EQ, or up to 15
+  filters of your own per channel; see [docs/software-eq.md](docs/software-eq.md)
 - **Settings menu** on the badge: Wi-Fi and Bluetooth on or off, paired devices, speaker
-  name, equaliser and more
-- **Web UI** for the same settings, the network and the logs
+  name, equaliser and more; there is no web page
+- **The screen and joystick turn over** when the badge is held upside down
+- **The screen wakes when you pick up the badge**, after it went dark
 
 The badge's MS4344 DAC drives the headphone jack and the speaker. The volume is applied in
 software.
@@ -37,8 +44,8 @@ pio run -e mch2022-bt
 python3 mch2022-tools/app_push.py .pio/build/mch2022-bt/firmware.bin airplay "AirPlay receiver" 1 --run
 ```
 
-On first start it takes over the Wi-Fi network the launcher uses. Without one it opens an
-access point, `MCH2022-AirPlay`, with the setup page at http://192.168.4.1.
+It uses the Wi-Fi network the launcher is set up for (**Settings › WiFi settings** in the
+launcher), read each time it starts. WPA2-Enterprise networks are not supported.
 
 See [docs/mch2022.md](docs/mch2022.md) for the buttons, the menu and the details.
 
@@ -56,7 +63,7 @@ The configuration is layered from `config/sdkconfig.defaults`, `.bt`, `.mch2022`
 `.emu`; see `platformio.ini`. After changing one of them, delete the generated
 `sdkconfig.<env>` so PlatformIO picks the change up.
 
-Host tests need Python 3 and a C compiler (and Node.js for the EQ page):
+Host tests need Python 3 and a C compiler:
 
 ```bash
 for t in tests/*/run.py; do python3 "$t"; done
@@ -68,10 +75,10 @@ Formatting and linting are described in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 | | |
 | --- | --- |
-| [docs/mch2022.md](docs/mch2022.md) | The badge: install, buttons, settings menu, web UI, emulator |
+| [docs/mch2022.md](docs/mch2022.md) | The badge: install, buttons, settings menu, emulator |
 | [docs/bluetooth.md](docs/bluetooth.md) | Bluetooth A2DP |
 | [docs/sendspin.md](docs/sendspin.md) | Sendspin |
-| [docs/software-eq.md](docs/software-eq.md) | The equaliser |
+| [docs/software-eq.md](docs/software-eq.md) | The equaliser: its three modes and the Pro filter editor |
 | [docs/airplay-tuning.md](docs/airplay-tuning.md) | AirPlay timing options |
 | [docs/architecture.md](docs/architecture.md) | How the firmware fits together |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | When something does not work |
