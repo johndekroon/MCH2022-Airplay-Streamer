@@ -27,7 +27,8 @@ def main():
     ) as f:
         buf = b""
         while time.time() < end:
-            buf += s.read(4096)
+            # Whatever has arrived, at once: the stamps are only as good as this.
+            buf += s.read(max(1, s.in_waiting))
             while b"\n" in buf:
                 line, buf = buf.split(b"\n", 1)
                 ts = datetime.datetime.now(datetime.timezone.utc).strftime(

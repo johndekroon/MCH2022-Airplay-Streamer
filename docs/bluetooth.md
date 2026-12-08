@@ -21,11 +21,16 @@ The `mch2022` and `mch2022-emu` builds leave Bluetooth out.
 - The phone's volume is applied in software, mapped onto −30 to 0 dB; the bottom of the
   phone's slider is silence. It is saved to NVS when the phone disconnects.
 - Audio goes through the same channel mode and [software EQ](software-eq.md) as AirPlay.
-- Wi-Fi and Bluetooth share one radio, in turns (time slices of over 100 ms). While
-  Wi-Fi has it, the phone's packets wait, so the badge buffers about 93 ms before it
-  plays. If the buffer still runs dry it fills up again first, and the console logs
-  `Buffer ran dry`. The badge reports 150 ms of delay to the phone, which keeps video in
-  sync. With Wi-Fi switched off (Settings › Streaming) Bluetooth has the radio to itself.
+- Wi-Fi and Bluetooth share one radio. Even idle, Wi-Fi gets it in fixed slices, and the
+  phone's packets then arrive in clumps. So Wi-Fi goes off while a Bluetooth device is
+  connected (AirPlay is stopped then anyway) and back on after it disconnects.
+- The badge starts playing once 60 ms is buffered. If the buffer runs dry it fills up
+  again first, and the console logs `Buffer ran dry`. A burst after a stall would leave
+  the buffer fuller from then on, so the badge watches its lowest level over every 2 s
+  and plays any surplus over 30 ms away, 3 ms at a time with a crossfade. It reports
+  110 ms of delay to the phone, which keeps video in sync.
+- `A2DP_STATS` (top of `a2dp_sink.c`) logs the buffer each second, and when a click after
+  silence will sound, for measuring the delay end to end.
 
 The [coexistence diagram](architecture.md#runtime-coexistence-rules) shows how the
 sources hand off to each other.

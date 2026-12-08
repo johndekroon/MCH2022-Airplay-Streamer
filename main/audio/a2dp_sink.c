@@ -32,6 +32,7 @@
 #include "esp_gap_bt_api.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "nvs.h"
 #ifdef CONFIG_BT_A2DP_USE_EXTERNAL_CODEC
 #include "esp_aac_dec.h"
@@ -49,6 +50,7 @@
 #include <math.h>
 #include <stdatomic.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static const char *TAG = "bt_a2dp";
@@ -57,17 +59,36 @@ static const char *TAG = "bt_a2dp";
 /* Configuration                                                              */
 /* ========================================================================== */
 
+// PCM bytes for a span of 16-bit stereo at 44.1 kHz, whole frames.
+#define PCM_MS(ms) ((size_t)(ms) * 44100U / 1000U * 4U)
+
 // The PCM between the Bluetooth stack and I2S, in PSRAM. Wi-Fi shares the
 // radio in time slices (a period of over 100 ms): while it has the radio, the
 // source's packets wait and then come in a burst, 40-60 ms late at worst.
-// Playback starts once RINGBUF_PREFETCH is buffered, about 93 ms at 44.1 kHz,
-// and starts over from there when the buffer runs dry. Twice that is the most
-// it holds, so a source that runs ahead adds at most another 93 ms.
+// Playback starts once RINGBUF_PREFETCH is buffered, and starts over from
+// there when the buffer runs dry. It holds up to 186 ms, room for the burst
+// after a stall.
 #define RINGBUF_SIZE     ((size_t)32 * 1024)
-#define RINGBUF_PREFETCH ((size_t)16 * 1024)
-// The delay reported to the phone, so it can keep video in sync: the buffer,
-// decoding and the I2S DMA (46 ms). In 0.1 ms.
-#define SINK_DELAY_TENTH_MS 1500
+#define RINGBUF_PREFETCH PCM_MS(60)
+// Nothing else takes back what a burst leaves in the buffer: the source runs
+// ahead from then on, and every stall adds to the delay. So the writer watches
+// the lowest level over LEVEL_WINDOW_MS, which is the margin a stall had to
+// eat into, and plays any surplus over LEVEL_FLOOR away. It cuts TRIM_FRAMES
+// at a time with a crossfade over as many, at most once per TRIM_SPACING_MS
+// of audio, so 6% faster at most and with no click.
+#define LEVEL_WINDOW_MS 2000
+#define LEVEL_FLOOR     PCM_MS(30)
+#define TRIM_FRAMES     128
+#define TRIM_SPACING_MS 50
+// The delay reported to the phone, so it can keep video in sync: the buffer
+// at its usual level and the I2S DMA (46 ms). In 0.1 ms.
+#define SINK_DELAY_TENTH_MS 1100
+
+// 1 logs the buffer levels each second while streaming, and when a click
+// follows silence, when it will sound (for an end-to-end delay measurement).
+#ifndef A2DP_STATS
+#define A2DP_STATS 0
+#endif
 
 #define BT_TASK_STACK 4096
 #define BT_TASK_PRIO  (configMAX_PRIORITIES - 3)
@@ -200,11 +221,83 @@ static void bt_app_task(void *arg) {
 /* I2S Writer Task — reads ringbuffer, writes to I2S                          */
 /* ========================================================================== */
 
+// Copies up to @p bytes out of the ring, across its wrap. Waits only for the
+// first piece.
+static size_t ring_take(uint8_t *dst, size_t bytes, TickType_t wait) {
+  size_t got = 0;
+  while (got < bytes) {
+    size_t n = 0;
+    void *p =
+        xRingbufferReceiveUpTo(s_ringbuf, &n, got == 0 ? wait : 0, bytes - got);
+    if (p == NULL) {
+      break;
+    }
+    memcpy(dst + got, p, n);
+    vRingbufferReturnItem(s_ringbuf, p);
+    got += n;
+  }
+  return got;
+}
+
+// Cuts TRIM_FRAMES out of 2 * TRIM_FRAMES stereo frames: the result fades
+// from the first half into the second, so both of its ends join on.
+static void trim_crossfade(int16_t *pcm) {
+  const int16_t *b = pcm + 2 * TRIM_FRAMES;
+  for (int i = 0; i < TRIM_FRAMES; i++) {
+    for (int c = 0; c < 2; c++) {
+      const int32_t a = pcm[2 * i + c];
+      pcm[2 * i + c] =
+          (int16_t)((a * (TRIM_FRAMES - i) + b[2 * i + c] * i) / TRIM_FRAMES);
+    }
+  }
+}
+
+#if A2DP_STATS
+static _Atomic uint32_t s_stat_pkts;
+static int s_stat_peak;       // the loudest sample this second
+static uint32_t s_stat_quiet; // the longest quiet stretch, in frames
+static unsigned dec_queue_depth(void);
+
+// A click after silence: logs when it will sound, as esp_timer time, and the
+// time of the log line itself, which the console logger stamps on arrival.
+// AAC smears a click's start into a pre-echo of up to a frame, so the click
+// is where it first reaches 8192 within 30 ms of leaving silence.
+static void click_scan(const int16_t *pcm, size_t frames) {
+  static uint32_t quiet, armed;
+  for (size_t i = 0; i < frames; i++) {
+    const int l = abs(pcm[2 * i]), r = abs(pcm[2 * i + 1]);
+    const int amp = l > r ? l : r;
+    if (amp >= 1024 && quiet >= 44100U / 2U) {
+      armed = 44100U * 30U / 1000U;
+    }
+    if (armed > 0U) {
+      armed--;
+      if (amp >= 8192) {
+        armed = 0;
+        // Behind a full I2S DMA (8 x 256 frames, less half the one playing).
+        const int64_t now = esp_timer_get_time();
+        const int64_t ahead = (int64_t)(7 * 256 + 128 + i);
+        ESP_LOGI(TAG, "click p=%" PRId64 " n=%" PRId64,
+                 now + ahead * 1000000 / (int64_t)s_sample_rate, now);
+      }
+    }
+    quiet = amp < 1024 ? quiet + 1U : 0U;
+    s_stat_peak = amp > s_stat_peak ? amp : s_stat_peak;
+    s_stat_quiet = quiet > s_stat_quiet ? quiet : s_stat_quiet;
+  }
+}
+#endif
+
 static void bt_i2s_writer_task(void *arg) {
   // Wait for ringbuffer to reach prefetch level
   xSemaphoreTake(s_i2s_sem, portMAX_DELAY);
 
   static const int16_t silence[256] = {0};
+  static int16_t pcm[4 * TRIM_FRAMES];
+  size_t window = 0, low = SIZE_MAX, trim = 0, since_trim = 0;
+#if A2DP_STATS
+  size_t second = 0, high = 0, trimmed = 0, sec_low = SIZE_MAX;
+#endif
 
   while (s_i2s_task_running) {
     // Here I2S is ours alone: AirPlay stopped before this task started.
@@ -215,17 +308,62 @@ static void bt_i2s_writer_task(void *arg) {
     // Through the same processing as AirPlay: channel mode, software EQ and
     // software volume.
     int32_t volume_q15 = atomic_load(&s_volume_q15);
-    size_t item_size = 0;
-    void *data = NULL;
+    size_t got = 0;
     if (s_ringbuf_mode != RINGBUF_MODE_PREFETCHING) {
-      data =
-          xRingbufferReceiveUpTo(s_ringbuf, &item_size, pdMS_TO_TICKS(20), 512);
+      const bool cut =
+          trim >= PCM_MS(1) && since_trim >= PCM_MS(TRIM_SPACING_MS);
+      const size_t want = cut ? sizeof(pcm) : sizeof(pcm) / 2;
+      got = ring_take((uint8_t *)pcm, want, pdMS_TO_TICKS(20));
+      if (got == want && cut) {
+        trim_crossfade(pcm);
+        got /= 2;
+        trim = trim > got ? trim - got : 0;
+        // Every level seen so far in the window is that much lower now.
+        low = low > got ? low - got : 0;
+        since_trim = 0;
+#if A2DP_STATS
+        trimmed += got;
+#endif
+      }
     }
-    if (data != NULL && item_size > 0) {
-      audio_output_write_pcm(data, item_size, volume_q15, portMAX_DELAY);
-      vRingbufferReturnItem(s_ringbuf, data);
+    if (got > 0) {
+      const size_t level = RINGBUF_SIZE - xRingbufferGetCurFreeSize(s_ringbuf);
+      low = level < low ? level : low;
+      window += got;
+      since_trim += got;
+      if (window >= PCM_MS(LEVEL_WINDOW_MS)) {
+        trim = low > LEVEL_FLOOR ? (low - LEVEL_FLOOR) & ~(size_t)3 : 0;
+        window = 0;
+        low = SIZE_MAX;
+      }
+#if A2DP_STATS
+      click_scan(pcm, got / 4U);
+      high = level > high ? level : high;
+      sec_low = level < sec_low ? level : sec_low;
+      second += got;
+      if (second >= PCM_MS(1000)) {
+        ESP_LOGI(TAG,
+                 "level %u-%u ms, trimmed %u ms, pkts %" PRIu32
+                 ", decq %u, dry %" PRIu32 ", peak %d, quiet %" PRIu32 " ms",
+                 (unsigned)(sec_low / PCM_MS(1)), (unsigned)(high / PCM_MS(1)),
+                 (unsigned)(trimmed / PCM_MS(1)),
+                 atomic_exchange(&s_stat_pkts, 0), dec_queue_depth(),
+                 s_underruns, s_stat_peak, s_stat_quiet * 1000U / 44100U);
+        s_stat_peak = 0;
+        s_stat_quiet = 0;
+        second = 0;
+        high = 0;
+        sec_low = SIZE_MAX;
+        trimmed = 0;
+      }
+#endif
+      audio_output_write_pcm(pcm, got, volume_q15, portMAX_DELAY);
       continue;
     }
+    // A new fill starts a new window.
+    window = 0;
+    low = SIZE_MAX;
+    trim = 0;
     if (s_ringbuf_mode == RINGBUF_MODE_PROCESSING) {
       // Ran dry, mid-stream or at a pause: fill up again before playing on,
       // rather than play each packet as it trickles in.
@@ -529,6 +667,9 @@ static void bt_a2dp_audio_data_cb(esp_a2d_conn_hdl_t conn_hdl,
   if (buf == NULL) {
     return;
   }
+#if A2DP_STATS
+  atomic_fetch_add(&s_stat_pkts, 1U);
+#endif
   if (s_dec_queue == NULL || buf->data_len == 0U ||
       xQueueSend(s_dec_queue, (const void *)&buf, 0) != pdTRUE) {
     if (s_dec_drops++ % 100U == 0U) {
@@ -538,6 +679,13 @@ static void bt_a2dp_audio_data_cb(esp_a2d_conn_hdl_t conn_hdl,
     esp_a2d_audio_buff_free(buf);
   }
 }
+
+#if A2DP_STATS
+static unsigned dec_queue_depth(void) {
+  return s_dec_queue != NULL ? (unsigned)uxQueueMessagesWaiting(s_dec_queue)
+                             : 0U;
+}
+#endif
 
 static esp_err_t dec_init(void) {
   esp_aac_dec_register();
@@ -603,6 +751,11 @@ static void register_stream_endpoints(void) {
   }
 }
 #endif // CONFIG_BT_A2DP_USE_EXTERNAL_CODEC
+#if A2DP_STATS && !defined(CONFIG_BT_A2DP_USE_EXTERNAL_CODEC)
+static unsigned dec_queue_depth(void) {
+  return 0U;
+}
+#endif
 
 /* ========================================================================== */
 /* Paired devices                                                             */
