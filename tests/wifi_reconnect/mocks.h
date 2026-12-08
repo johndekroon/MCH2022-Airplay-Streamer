@@ -214,3 +214,4 @@ void settings_device_name_to_hostname(const char *name, char *out, size_t len);
 esp_err_t settings_get_wifi_ssid(char *ssid, size_t len);
 esp_err_t settings_get_wifi_password(char *password, size_t len);
 esp_err_t settings_set_wifi_enabled(bool enabled);
+bool settings_wifi_enabled(void);

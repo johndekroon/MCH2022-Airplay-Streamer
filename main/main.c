@@ -261,10 +261,12 @@ static void on_bt_state_changed(bool connected) {
     ESP_LOGI(TAG, "BT connected — disabling AirPlay");
     stop_airplay_services();
     bt_coex_post(BT_COEX_EVT_BT_CONNECTED);
+    wifi_set_bt_streaming(true);
     playback_control_set_source(PLAYBACK_SOURCE_BLUETOOTH);
   } else {
     ESP_LOGI(TAG, "BT disconnected — re-enabling AirPlay");
     bt_coex_post(BT_COEX_EVT_BT_DISCONNECTED);
+    wifi_set_bt_streaming(false);
     playback_control_set_source(PLAYBACK_SOURCE_NONE);
     if (ethernet_is_connected() || wifi_is_connected()) {
       start_airplay_services();

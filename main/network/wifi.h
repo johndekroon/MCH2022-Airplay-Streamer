@@ -56,6 +56,14 @@ void wifi_set_enabled(bool enabled);
 void wifi_set_idle_power_save(bool idle);
 
 /**
+ * Take the station off the air while Bluetooth streams, and back on after.
+ * Sharing the one radio, Wi-Fi gets it in fixed slices even when idle, and
+ * the source's packets then come in clumps that the sink has to buffer for.
+ * Nothing is lost: AirPlay is stopped during a Bluetooth connection anyway.
+ */
+void wifi_set_bt_streaming(bool streaming);
+
+/**
  * Set the DHCP hostname from the given device name.
  * Sanitizes to a valid DNS label (lowercase, hyphens for spaces/symbols).
  * Takes effect on the next DHCP transaction.

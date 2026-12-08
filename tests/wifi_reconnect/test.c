@@ -240,6 +240,10 @@ esp_err_t settings_set_wifi_enabled(bool enabled) {
   return ESP_OK;
 }
 
+bool settings_wifi_enabled(void) {
+  return true;
+}
+
 // ---- helpers
 
 static void boot(int aps) {
@@ -337,6 +341,17 @@ int main(int argc, char **argv) {
   boot(1);
   disconnect(AP_STRONG, WIFI_REASON_ASSOC_FAIL);
   expect_connect("the only AP is tried again after a refusal", AP_STRONG, 1);
+
+  // Bluetooth takes the station off the air: the disconnect that causes is no
+  // lost network, so nothing reconnects, until Bluetooth lets go.
+  boot(2);
+  wifi_set_bt_streaming(true);
+  disconnect(AP_STRONG, WIFI_REASON_ASSOC_LEAVE);
+  assert(!s_wifi_initialized && s_connects == 0);
+  printf("ok   Wi-Fi off for Bluetooth does not reconnect\n");
+  wifi_set_bt_streaming(false);
+  assert(s_wifi_initialized);
+  printf("ok   and comes back after it\n");
 
   printf("all wifi reconnect tests passed\n");
   return 0;

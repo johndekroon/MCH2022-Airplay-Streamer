@@ -71,6 +71,22 @@ void wifi_set_idle_power_save(bool idle) {
 #endif
 }
 
+void wifi_set_bt_streaming(bool streaming) {
+  static bool s_off_for_bt;
+  if (streaming && s_wifi_initialized) {
+    ESP_LOGI(TAG, "Wi-Fi off while Bluetooth streams");
+    wifi_stop();
+    s_off_for_bt = true;
+  } else if (!streaming && s_off_for_bt) {
+    s_off_for_bt = false;
+    // Unless it was switched off (or back on) in the meantime.
+    if (!s_wifi_initialized && settings_wifi_enabled()) {
+      ESP_LOGI(TAG, "Wi-Fi back on after Bluetooth");
+      wifi_init_sta();
+    }
+  }
+}
+
 void wifi_set_hostname(const char *device_name) {
   if (!s_sta_netif || !device_name) {
     return;
@@ -179,6 +195,9 @@ static void event_handler(void *arg, esp_event_base_t event_base,
     wifi_event_sta_disconnected_t *disconnected =
         (wifi_event_sta_disconnected_t *)event_data;
     ESP_LOGI(TAG, "Disconnected from AP, reason: %d", disconnected->reason);
+    if (!s_wifi_initialized) {
+      return; // switched off: wifi_stop()
+    }
 
     if (s_bssid_set) {
       note_failed_attempt(disconnected->bssid, disconnected->reason);
@@ -336,36 +355,42 @@ static void wifi_init_base(void) {
     return;
   }
 
-  s_wifi_event_group = xEventGroupCreate();
+  // The driver comes and goes (switched off, or for Bluetooth); what is
+  // registered with the system stays, once.
+  static bool s_registered;
+  if (!s_registered) {
+    s_registered = true;
+    s_wifi_event_group = xEventGroupCreate();
 
-  esp_err_t ret = esp_netif_init();
-  if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
-    ESP_ERROR_CHECK(ret);
+    esp_err_t ret = esp_netif_init();
+    if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
+      ESP_ERROR_CHECK(ret);
+    }
+
+    // Create event loop if it doesn't exist
+    ret = esp_event_loop_create_default();
+    if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
+      ESP_ERROR_CHECK(ret);
+    }
+
+    esp_event_handler_instance_t instance_any_id;
+    esp_event_handler_instance_t instance_got_ip;
+    ESP_ERROR_CHECK(esp_event_handler_instance_register(
+        WIFI_EVENT, ESP_EVENT_ANY_ID, &event_handler, NULL, &instance_any_id));
+    ESP_ERROR_CHECK(esp_event_handler_instance_register(
+        IP_EVENT, IP_EVENT_STA_GOT_IP, &event_handler, NULL, &instance_got_ip));
+
+    // Create one-shot retry timer (no background task needed)
+    const esp_timer_create_args_t timer_args = {
+        .callback = retry_timer_callback,
+        .name = "wifi_retry",
+    };
+    ESP_ERROR_CHECK(esp_timer_create(&timer_args, &s_retry_timer));
   }
-
-  // Create event loop if it doesn't exist
-  ret = esp_event_loop_create_default();
-  if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
-    ESP_ERROR_CHECK(ret);
-  }
-
-  esp_event_handler_instance_t instance_any_id;
-  esp_event_handler_instance_t instance_got_ip;
-  ESP_ERROR_CHECK(esp_event_handler_instance_register(
-      WIFI_EVENT, ESP_EVENT_ANY_ID, &event_handler, NULL, &instance_any_id));
-  ESP_ERROR_CHECK(esp_event_handler_instance_register(
-      IP_EVENT, IP_EVENT_STA_GOT_IP, &event_handler, NULL, &instance_got_ip));
 
   wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
   ESP_ERROR_CHECK(esp_wifi_init(&cfg));
   ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
-
-  // Create one-shot retry timer (no background task needed)
-  const esp_timer_create_args_t timer_args = {
-      .callback = retry_timer_callback,
-      .name = "wifi_retry",
-  };
-  ESP_ERROR_CHECK(esp_timer_create(&timer_args, &s_retry_timer));
 
   s_wifi_initialized = true;
 }
@@ -450,10 +475,11 @@ esp_err_t wifi_get_ip_str(char *ip_str, size_t len) {
 
 void wifi_stop(void) {
   if (s_wifi_initialized) {
+    // First, so the disconnect this causes is not taken for a lost network.
+    s_wifi_initialized = false;
     esp_timer_stop(s_retry_timer);
     esp_wifi_stop();
     esp_wifi_deinit();
-    s_wifi_initialized = false;
     s_sta_connected = false;
     s_retry_num = 0;
     if (s_wifi_event_group) {
